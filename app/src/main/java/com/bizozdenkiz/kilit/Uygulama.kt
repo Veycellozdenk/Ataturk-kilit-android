@@ -225,7 +225,7 @@ object Cizici {
     }
 
     /** katman: 0 = hepsi, 1 = yalnızca arka plan (parallax arka katmanı), 2 = yalnızca saat, tarih ve söz (saydam ön katman). */
-    fun ciz(ctx: Context, w: Int, h: Int, g: Gorsel?, s: Soz?, st: Store, saatCiz: Boolean = true, temaOver: Int = -1, saatOver: Int = -1, katman: Int = 0): Bitmap {
+    fun ciz(ctx: Context, w: Int, h: Int, g: Gorsel?, s: Soz?, st: Store, saatCiz: Boolean = true, temaOver: Int = -1, saatOver: Int = -1, katman: Int = 0, ibre: Boolean = saatCiz): Bitmap {
         val tema = if (temaOver >= 0) temaOver else st.tema
         val y = if (g != null) st.yerlesim(g.id) else intArrayOf(0, 0, -1)
         val saatStili = when { saatOver >= 0 -> saatOver; y[2] >= 0 -> y[2]; else -> st.saatStili }
@@ -249,7 +249,7 @@ object Cizici {
         val analiz: FloatArray
         if (katman != 2) {
             val r = arkaPlan(ctx, c, w, h, g, sahne)
-            if (sahne != null && r != null) sahneSaati(c, sahne, r, tema, saatCiz)
+            if (sahne != null && r != null) sahneSaati(c, sahne, r, tema, ibre)
             analiz = sakinlik(bmp)
             if (katman == 1) return bmp
         } else {
@@ -449,16 +449,40 @@ object Cizici {
             yaprak(c, w / 2f - yw2 / 2, my - yh2 / 2, yw2, yh2, tema, k, if (stil == Store.SAAT_YAPRAK) "$gun · $hh:$mm" else gun, true)
             return
         }
-        val beyaz = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textAlign = Paint.Align.CENTER; typeface = TEMA_YAZI[tema]; setShadowLayer(u * .012f, 0f, u * .003f, 0x88000000.toInt()) }
-        val yh = minOf(bh * .9f, u * .4f); val yw = yh * .86f
-        yaprak(c, w * .73f - yw / 2, my - yh / 2, yw, yh, tema, k, GUNLER[k.get(Calendar.DAY_OF_WEEK) - 1], true)
-        val sx = w * .32f
+        // Saat kartı ve takvim yaprağı aynı tasarım: aynı yükseklik, aynı kâğıt, aynı başlık şeridi; ikisi birlikte ortalanır.
+        val yh = minOf(bh * .92f, u * .4f); val yw = yh * .86f
+        val cw = when (stil) { Store.SAAT_ANALOG -> yw; Store.SAAT_DEV -> yw; else -> yh * 1.25f }
+        val ara = yh * .14f; val sol = (w - (cw + ara + yw)) / 2f; val t = my - yh / 2
+        kart(c, sol, t, cw, yh, tema, "SAAT")
+        val gy = t + yh * .2f; val gh = yh * .8f; val cx = sol + cw / 2; val cy = gy + gh / 2
+        val koyu = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF1E1A17.toInt(); textAlign = Paint.Align.CENTER; typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD) }
         when (stil) {
-            Store.SAAT_ANALOG -> analog(c, sx, my, minOf(bh * .45f, u * .2f), k)
-            Store.SAAT_DEV -> { beyaz.textSize = minOf(bh * .42f, u * .26f); c.drawText(hh, sx, my - beyaz.textSize * .08f, beyaz); c.drawText(mm, sx, my + beyaz.textSize * .8f, beyaz) }
-            else -> { beyaz.textSize = minOf(bh * .34f, u * .2f); c.drawText("$hh:$mm", sx, my + beyaz.textSize * .2f, beyaz)
-                beyaz.textSize = u * .04f; c.drawText("${k.get(Calendar.DAY_OF_MONTH)} ${AYLAR[k.get(Calendar.MONTH)]}", sx, my + u * .1f, beyaz) }
+            Store.SAAT_ANALOG -> {
+                val r = minOf(cw, gh) * .4f
+                val cz = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF1E1A17.toInt(); style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND }
+                for (i in 0 until 12) { cz.strokeWidth = r * (if (i % 3 == 0) .06f else .03f); c.save(); c.rotate(i * 30f, cx, cy); c.drawLine(cx, cy - r, cx, cy - r * (if (i % 3 == 0) .78f else .87f), cz); c.restore() }
+                ibreler(c, cx, cy, r, k, 0xFF1E1A17.toInt())
+                c.drawCircle(cx, cy, r * .03f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = TEMA_RENK[tema] })
+            }
+            Store.SAAT_DEV -> { koyu.textSize = gh * .4f; val fm = koyu.fontMetrics; val sat = -fm.ascent * .82f
+                c.drawText(hh, cx, cy - sat * .08f, koyu); koyu.color = TEMA_RENK[tema]; c.drawText(mm, cx, cy + sat * .98f, koyu) }
+            else -> { koyu.textSize = gh * .4f; while (koyu.measureText("$hh:$mm") > cw * .86f) koyu.textSize *= .95f
+                c.drawText("$hh:$mm", cx, cy + koyu.textSize * .12f, koyu)
+                koyu.color = 0xFF2A2A2A.toInt(); koyu.typeface = Typeface.SERIF; koyu.textSize = minOf(yw * .1f, yh * .09f)
+                c.drawText("${k.get(Calendar.DAY_OF_MONTH)} ${AYLAR[k.get(Calendar.MONTH)]}", cx, t + yh * .86f, koyu) }
         }
+        yaprak(c, sol + cw + ara, t, yw, yh, tema, k, gun, true)
+    }
+
+    /** Krem kâğıt kart + tema renginde başlık şeridi (takvim yaprağıyla aynı görünüm). */
+    private fun kart(c: Canvas, l: Float, t: Float, cw: Float, ch: Float, tema: Int, baslik: String) {
+        val rr = ch * .043f
+        c.drawRoundRect(RectF(l, t, l + cw, t + ch), rr, rr, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFBF8F1.toInt(); setShadowLayer(ch * .052f, 0f, ch * .022f, 0x88000000.toInt()) })
+        c.save(); c.clipRect(l, t, l + cw, t + ch * .2f)
+        c.drawRoundRect(RectF(l, t, l + cw, t + ch), rr, rr, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = TEMA_RENK[tema] }); c.restore()
+        val y = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD); color = Color.WHITE; textSize = ch * .095f }
+        while (y.measureText(baslik) > cw * .86f) y.textSize *= .95f
+        c.drawText(baslik, l + cw / 2, t + ch * .14f, y)
     }
 
     /** Fotoğraf altındaki söz: alana sığana kadar yazı küçülür. */
@@ -508,6 +532,8 @@ object Cizici {
         }
         val y = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER; typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD) }
         y.color = if (zeminli) Color.WHITE else TEMA_RENK[0]; y.textSize = minOf(yw * .11f, yh * .11f)
+        val ayYil = "${AYLAR[k.get(Calendar.MONTH)].uppercase(Locale("tr"))} ${k.get(Calendar.YEAR)}"
+        while (y.measureText(ayYil) > yw * .84f) y.textSize *= .95f
         c.drawText("${AYLAR[k.get(Calendar.MONTH)].uppercase(Locale("tr"))} ${k.get(Calendar.YEAR)}", mx, t + yh * (if (zeminli) .14f else .24f), y)
         y.color = if (zeminli) TEMA_RENK[tema] else 0xFF1E1A17.toInt(); y.textSize = minOf(yw * .5f, yh * .46f)
         c.drawText("${k.get(Calendar.DAY_OF_MONTH)}", mx, t + yh * (if (zeminli) .65f else .7f), y)
@@ -724,7 +750,7 @@ class ParallaxDuvar : WallpaperService() {
                     val k = 1f + .04f * st.parallaxGuc.coerceIn(1, 3)
                     val kilitli = kilitModu || (ctx.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager)?.isKeyguardLocked == true
                     val saatli = !kilitli || st.kilitSaati
-                    val a = Cizici.ciz(ctx, (ww * k).toInt(), (hh * k).toInt(), g, s, st, saatCiz = saatli, katman = 1)
+                    val a = Cizici.ciz(ctx, (ww * k).toInt(), (hh * k).toInt(), g, s, st, saatCiz = saatli, katman = 1, ibre = true)
                     val u = Cizici.ciz(ctx, ww, hh, g, s, st, saatCiz = saatli, katman = 2)
                     h.post { arkaB = a; ustB = u; ciz() }
                 }
@@ -951,7 +977,11 @@ class MainActivity : AppCompatActivity() {
     }
     private fun uygula() = arka.execute {
         val ok = runCatching { Degistirici.uygula(this, false) }.isSuccess
-        runOnUiThread { Toast.makeText(this, if (ok) "Duvar kâğıdı uygulandı" else "Uygulanamadı", Toast.LENGTH_SHORT).show() }
+        val g = st.gorseller().getOrNull(st.gIndex)
+        val sahneMi = st.sahneSaati && Sahneler.bul(this, g?.uri) != null
+        val canli = runCatching { WallpaperManager.getInstance(this).wallpaperInfo?.packageName == packageName }.getOrDefault(false)
+        val m = when { !ok -> "Uygulanamadı"; sahneMi && !canli -> "Uygulandı. Sahnedeki saatin ibreleri yalnızca Parallax (canlı) duvar kâğıdında döner; sabit resimde saat çizilmez."; else -> "Duvar kâğıdı uygulandı" }
+        runOnUiThread { Toast.makeText(this, m, if (sahneMi && !canli) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show() }
     }
     private fun hizli(i: Int) { when (i) { 0 -> gorselSec.launch(arrayOf("image/*")); 1 -> sozEkle(); 2 -> runCatching { startActivity(Intent(Settings.ACTION_DREAM_SETTINGS)) }; else -> sonraki() } }
 
