@@ -7,7 +7,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[apk]')
     runs-on: ubuntu-latest
     outputs:
-      etiket: v0.2.${{ github.run_number }}
+      etiket: v0.3.${{ github.run_number }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -20,8 +20,8 @@ jobs:
         with: { name: ataturk-kilit-apk, path: AtaturkKilit.apk }
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.2.${{ github.run_number }}
-          name: Atatürk Kilit v0.2.${{ github.run_number }}
+          tag_name: v0.3.${{ github.run_number }}
+          name: Atatürk Kilit v0.3.${{ github.run_number }}
           files: AtaturkKilit.apk
   ekran:
     needs: build
@@ -44,23 +44,12 @@ jobs:
           disable-animations: true
           script: |
             adb install -r AtaturkKilit.apk
-            adb shell am start -n com.bizozdenkiz.kilit/.MainActivity
-            sleep 15
-            adb exec-out screencap -p > ekran1_onizleme.png
-            adb shell input swipe 540 2000 540 700 600
-            sleep 4
-            adb exec-out screencap -p > ekran2_temalar.png
-            adb shell input swipe 540 2000 540 700 600
-            sleep 4
-            adb exec-out screencap -p > ekran3_ayarlar.png
-            adb shell input swipe 540 2000 540 700 600
-            sleep 4
-            adb exec-out screencap -p > ekran4_gorseller.png
-            adb shell input keyevent KEYCODE_HOME
+            for u in 0 1 2 3 4; do for s in 0 3; do adb shell am start -S -n com.bizozdenkiz.kilit/.MainActivity --ei uiTema $u --ei sayfa $s; sleep 7; adb exec-out screencap -p > ui${u}_sayfa${s}.png; done; done
+            for s in 1 2; do adb shell am start -S -n com.bizozdenkiz.kilit/.MainActivity --ei uiTema 0 --ei sayfa $s; sleep 7; adb exec-out screencap -p > ui0_sayfa${s}.png; done
+            adb shell input swipe 540 2000 540 600 500
             sleep 3
-            adb shell input swipe 540 2000 540 400 300
-            sleep 3
-            adb exec-out screencap -p > ekran5_ana_ekran_ikon.png
+            adb exec-out screencap -p > ui0_sayfa2_kaydir.png
+            for k in 0 1 2 3 4; do adb shell am start -S -n com.bizozdenkiz.kilit/.MainActivity --ei tamEkranTema $k --ei gorsel $k --ei soz $((k*9)); sleep 6; adb exec-out screencap -p > kilit_tema$k.png; done
       - uses: actions/upload-artifact@v4
         with: { name: ekran-goruntuleri, path: '*.png' }
       - uses: softprops/action-gh-release@v2
