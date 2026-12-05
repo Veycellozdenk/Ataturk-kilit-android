@@ -327,7 +327,8 @@ object Cizici {
         val f = yuz(b, uri) ?: PointF(.5f, .3f)
         val olcek = max(w / b.width.toFloat(), h / b.height.toFloat())
         val dw = b.width * olcek; val dh = b.height * olcek
-        val hedefY = if (saatKonum == 1) .48f else .33f
+        // Yüz üstte kalır: kilit ekranında telefonun büyük saati genelde ekranın ortasına gelir, yüzü kapatmasın.
+        val hedefY = if (saatKonum == 1) .48f else .22f
         val ox = (w * .5f - f.x * dw).coerceIn(w - dw, 0f)
         val oy = (h * hedefY - f.y * dh).coerceIn(h - dh, 0f)
         c.drawBitmap(b, null, RectF(ox, oy, ox + dw, oy + dh), Paint(Paint.FILTER_BITMAP_FLAG))
@@ -340,9 +341,11 @@ object Cizici {
         val u = birim(w, h); val cal = Calendar.getInstance(Locale("tr"))
         val bt = if (ust) h * .06f else h * .6f
         val bb = if (ust) h * .2f else h * .72f
-        saatBandi(c, w, u, bt, bb, tema, stil, cal)
         val kp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x88FFFFFF.toInt(); textSize = u * .024f; textAlign = Paint.Align.CENTER }
         c.drawText("Atatürk" + (if (foto.yil.isNotBlank()) ", ${foto.yil}" else "") + " · Wikimedia Commons", w / 2f, h * .905f, kp)
+        // Saat kapalıysa (kilit ekranı: telefonun kendi saati ve tarihi görünür) ortayı boş bırak, yalnızca söz en altta.
+        if (stil == Store.SAAT_YOK) { if (s != null) sozBlok(c, w, u, s, st, tema, h * .68f, h * .885f); return }
+        saatBandi(c, w, u, bt, bb, tema, stil, cal)
         if (s != null) sozBlok(c, w, u, s, st, tema, if (ust) h * .66f else bb + u * .06f, h * .885f)
     }
 
