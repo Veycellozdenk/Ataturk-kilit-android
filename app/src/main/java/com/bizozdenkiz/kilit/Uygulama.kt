@@ -115,6 +115,7 @@ class Store(private val ctx: Context) {
     var sahneSaati: Boolean get() = p.getBoolean("sahneSaati", true); set(v) = p.edit().putBoolean("sahneSaati", v).apply()
     /** Kilit ekranında telefonun kendi saati zaten var: uygulama saati orada varsayılan olarak gizli (üst üste binmesin). */
     var kilitSaati: Boolean get() = p.getBoolean("kilitSaati", false); set(v) = p.edit().putBoolean("kilitSaati", v).apply()
+    var saatBoyut: Int get() = p.getInt("saatBoyut", 2); set(v) = p.edit().putInt("saatBoyut", v).apply()
     var fotoTamEkran: Boolean get() = p.getBoolean("fotoTam", true); set(v) = p.edit().putBoolean("fotoTam", v).apply()
     var uygulandi: Boolean get() = p.getBoolean("uygulandi", false); set(v) = p.edit().putBoolean("uygulandi", v).apply()
     var parallaxGuc: Int get() = p.getInt("pGuc", 2); set(v) = p.edit().putInt("pGuc", v).apply()
@@ -339,14 +340,15 @@ object Cizici {
     /** Tam ekran fotoğrafta saat/takvim ve söz: varsayılan alt bölümde, saat "Üst" seçilirse saat üstte. */
     private fun fotoTamUst(c: Canvas, w: Int, h: Int, s: Soz?, st: Store, tema: Int, stil: Int, ust: Boolean, foto: Ataturk.Foto) {
         val u = birim(w, h); val cal = Calendar.getInstance(Locale("tr"))
-        val bt = if (ust) h * .06f else h * .6f
-        val bb = if (ust) h * .2f else h * .72f
+        val e = listOf(0f, .5f, 1f)[st.saatBoyut.coerceIn(0, 2)] // Küçük / Orta / Büyük
+        val bt = if (ust) h * .06f else h * (.6f - .08f * e)
+        val bb = if (ust) h * (.2f + .12f * e) else h * (.72f + .04f * e)
         val kp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x88FFFFFF.toInt(); textSize = u * .024f; textAlign = Paint.Align.CENTER }
         c.drawText("Atatürk" + (if (foto.yil.isNotBlank()) ", ${foto.yil}" else "") + " · Wikimedia Commons", w / 2f, h * .905f, kp)
         // Saat kapalıysa (kilit ekranı: telefonun kendi saati ve tarihi görünür) ortayı boş bırak, yalnızca söz en altta.
         if (stil == Store.SAAT_YOK) { if (s != null) sozBlok(c, w, u, s, st, tema, h * .68f, h * .885f); return }
         saatBandi(c, w, u, bt, bb, tema, stil, cal)
-        if (s != null) sozBlok(c, w, u, s, st, tema, if (ust) h * .66f else bb + u * .06f, h * .885f)
+        if (s != null) sozBlok(c, w, u, s, st, tema, if (ust) maxOf(h * .66f, bb + u * .06f) else bb + u * .06f, h * .885f)
     }
 
 
@@ -445,13 +447,14 @@ object Cizici {
         val hh = "%02d".format(k.get(Calendar.HOUR_OF_DAY)); val mm = "%02d".format(k.get(Calendar.MINUTE))
         val gun = GUNLER[k.get(Calendar.DAY_OF_WEEK) - 1]
         if (stil == Store.SAAT_YOK || stil == Store.SAAT_YAPRAK) { // tek, büyük takvim yaprağı (saat kapalıysa yalnızca tarih)
-            val yh2 = minOf(bh * .95f, u * .44f); val yw2 = yh2 * .86f
+            val yh2 = minOf(bh * .95f, u * .6f); val yw2 = yh2 * .86f
             yaprak(c, w / 2f - yw2 / 2, my - yh2 / 2, yw2, yh2, tema, k, if (stil == Store.SAAT_YAPRAK) "$gun · $hh:$mm" else gun, true)
             return
         }
         // Saat kartı ve takvim yaprağı aynı tasarım: aynı yükseklik, aynı kâğıt, aynı başlık şeridi; ikisi birlikte ortalanır.
-        val yh = minOf(bh * .92f, u * .4f); val yw = yh * .86f
-        val cw = when (stil) { Store.SAAT_ANALOG -> yw; Store.SAAT_DEV -> yw; else -> yh * 1.25f }
+        val oran = when (stil) { Store.SAAT_ANALOG, Store.SAAT_DEV -> .86f; else -> 1.25f }
+        val yh = minOf(bh * .92f, u * .62f, w * .9f / (oran + 1f)); val yw = yh * .86f
+        val cw = yh * oran
         val ara = yh * .14f; val sol = (w - (cw + ara + yw)) / 2f; val t = my - yh / 2
         kart(c, sol, t, cw, yh, tema, "SAAT")
         val gy = t + yh * .2f; val gh = yh * .8f; val cx = sol + cw / 2; val cy = gy + gh / 2
@@ -1124,6 +1127,8 @@ class MainActivity : AppCompatActivity() {
         kilitTemalari()
         val g2 = kart()
         satir(g2, "🕰️", "Saat stili", deger(SAAT_AD[st.saatStili.coerceIn(0, 4)])) { secDialog("Saat stili", SAAT_AD, st.saatStili) { st.saatStili = it; yenile(); yeniden() } }
+        val boyAd = listOf("Küçük", "Orta", "Büyük")
+        satir(g2, "🔠", "Saat/takvim boyutu", deger(boyAd[st.saatBoyut.coerceIn(0, 2)])) { secDialog("Saat/takvim boyutu", boyAd, st.saatBoyut) { st.saatBoyut = it; yenile(); yeniden() } }
         satir(g2, "⏰", "Sahnedeki saate canlı ibre ve tarih", anahtar(st.sahneSaati) { st.sahneSaati = it; yeniden() })
         satir(g2, "🔒", "Kilit ekranında uygulama saati", anahtar(st.kilitSaati) { st.kilitSaati = it; yeniden() })
         satir(g2, "🖼️", "Atatürk fotoğrafları tam ekran", anahtar(st.fotoTamEkran) { st.fotoTamEkran = it; yeniden() })
