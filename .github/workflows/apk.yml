@@ -7,7 +7,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[apk]')
     runs-on: ubuntu-latest
     outputs:
-      etiket: v1.0.${{ github.run_number }}
+      etiket: v1.1.${{ github.run_number }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -20,8 +20,8 @@ jobs:
         with: { name: ataturk-kilit-apk, path: AtaturkKilit.apk }
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: Atatürk Kilit v1.0.${{ github.run_number }}
+          tag_name: v1.1.${{ github.run_number }}
+          name: Atatürk Kilit v1.1.${{ github.run_number }}
           files: AtaturkKilit.apk
   ekran:
     needs: build
@@ -46,6 +46,7 @@ jobs:
           script: |
             adb install -r AtaturkKilit.apk
             adb shell settings put secure immersive_mode_confirmations confirmed
+            adb shell locksettings set-disabled false; adb shell settings put system screen_off_timeout 600000
             adb shell am start -S -n com.bizozdenkiz.kilit/.MainActivity --ei uiTema 0 --ei sayfa 0; sleep 8; adb exec-out screencap -p > 01_ana_sayfa.png
             adb shell am start -S -n com.bizozdenkiz.kilit/.MainActivity --ei uiTema 0 --ei sayfa 3; sleep 7; adb exec-out screencap -p > 02_ayarlar.png
             adb shell input swipe 540 2000 540 500 500; sleep 3; adb exec-out screencap -p > 03_ayarlar_kaydir.png
@@ -56,7 +57,7 @@ jobs:
             adb shell am start -S -n com.bizozdenkiz.kilit/.MainActivity --ei secGorsel 10 --ei saatStili 2; sleep 5; adb shell input keyevent 3; sleep 2
             adb shell am start -a android.service.wallpaper.CHANGE_LIVE_WALLPAPER --ecn android.service.wallpaper.extra.LIVE_WALLPAPER_COMPONENT com.bizozdenkiz.kilit/.ParallaxDuvar; sleep 8; adb exec-out screencap -p > 40_canli_onizleme.png
             bash .github/dokun.sh "Set wallpaper"; sleep 4; adb exec-out screencap -p > 41_canli_secim.png
-            bash .github/dokun.sh "Home and lock screens"; sleep 6; adb shell input keyevent 3; sleep 5; adb exec-out screencap -p > 42_canli_ana_ekran.png
+            bash .github/dokun.sh "Home screen and lock screen"; sleep 6; adb shell input keyevent 3; sleep 5; adb exec-out screencap -p > 42_canli_ana_ekran.png
             adb shell input keyevent 26; sleep 2; adb shell input keyevent 224; sleep 5; adb exec-out screencap -p > 43_canli_kilit_ekrani.png; adb shell wm dismiss-keyguard; sleep 2
             adb shell am start -S -n com.bizozdenkiz.kilit/.MainActivity --ez kilitSaati true; sleep 4; adb shell input keyevent 3; sleep 2; adb shell input keyevent 26; sleep 2; adb shell input keyevent 224; sleep 5; adb exec-out screencap -p > 44_canli_kilit_uygulama_saatli.png
       - uses: actions/upload-artifact@v4
