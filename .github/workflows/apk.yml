@@ -44,6 +44,7 @@ jobs:
           disable-animations: true
           script: |
             adb install -r AtaturkKilit.apk
+            adb shell settings put secure immersive_mode_confirmations confirmed
             for u in 0 1 3; do for s in 0 3; do adb shell am start -S -n com.bizozdenkiz.kilit/.MainActivity --ei uiTema $u --ei sayfa $s; sleep 7; adb exec-out screencap -p > ui${u}_sayfa${s}.png; done; done
             for s in 1 2; do adb shell am start -S -n com.bizozdenkiz.kilit/.MainActivity --ei uiTema 0 --ei sayfa $s; sleep 7; adb exec-out screencap -p > ui0_sayfa${s}.png; done
             adb shell input swipe 540 2000 540 600 500
