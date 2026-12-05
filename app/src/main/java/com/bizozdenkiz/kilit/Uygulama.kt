@@ -665,7 +665,18 @@ class ParallaxDuvar : WallpaperService() {
         /** Ayar değişince (saat stili, görsel, yerleşim) hemen yeniden çizilir. */
         private val ayarDinle = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> yakinda() }
         /** Kilit açılınca/ekran açılınca: kilit ekranında saat gizli, ana ekranda görünür. */
-        private val alici = object : BroadcastReceiver() { override fun onReceive(c: Context?, i: Intent?) { yakinda() } }
+        private var kilitModu = false
+        private val alici = object : BroadcastReceiver() {
+            override fun onReceive(c: Context?, i: Intent?) {
+                kilitModu = when (i?.action) {
+                    Intent.ACTION_SCREEN_OFF -> true
+                    Intent.ACTION_USER_PRESENT -> false
+                    else -> (getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager)?.isKeyguardLocked == true
+                }
+                // Ekran kapanırken kilit görünümü hemen hazırlanır; açılışta telefon saatiyle çakışmaz.
+                if (i?.action == Intent.ACTION_SCREEN_OFF) { h.removeCallbacks(gecikmeli); hazirla() } else yakinda()
+            }
+        }
 
         override fun onCreate(holder: SurfaceHolder) {
             super.onCreate(holder)
@@ -711,7 +722,7 @@ class ParallaxDuvar : WallpaperService() {
                     if (st.sIndex !in sl.indices) st.sIndex = st.sec(sl, { it.acik }, st.sozRastgele, -1)
                     val g = gl.getOrNull(st.gIndex); val s = sl.getOrNull(st.sIndex)
                     val k = 1f + .04f * st.parallaxGuc.coerceIn(1, 3)
-                    val kilitli = (ctx.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager)?.isKeyguardLocked == true
+                    val kilitli = kilitModu || (ctx.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager)?.isKeyguardLocked == true
                     val saatli = !kilitli || st.kilitSaati
                     val a = Cizici.ciz(ctx, (ww * k).toInt(), (hh * k).toInt(), g, s, st, saatCiz = saatli, katman = 1)
                     val u = Cizici.ciz(ctx, ww, hh, g, s, st, saatCiz = saatli, katman = 2)
