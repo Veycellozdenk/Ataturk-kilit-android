@@ -59,7 +59,7 @@ jobs:
             bash .github/dokun.sh "Set wallpaper"; sleep 4; adb exec-out screencap -p > 41_canli_secim.png
             bash .github/dokun.sh "Home screen and lock screen"; sleep 6; adb shell input keyevent 3; sleep 5; adb exec-out screencap -p > 42_canli_ana_ekran.png
             adb shell input keyevent 26; sleep 2; adb shell input keyevent 224; sleep 5; adb exec-out screencap -p > 43_canli_kilit_ekrani.png; adb shell wm dismiss-keyguard; sleep 2
-            adb shell am start -S -n com.bizozdenkiz.kilit/.MainActivity --ez kilitSaati true; sleep 4; adb shell input keyevent 3; sleep 2; adb shell input keyevent 26; sleep 2; adb shell input keyevent 224; sleep 5; adb exec-out screencap -p > 44_canli_kilit_uygulama_saatli.png
+            adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --ez kilitSaati true; sleep 4; adb shell input keyevent 3; sleep 2; adb shell input keyevent 26; sleep 2; adb shell input keyevent 224; sleep 5; adb exec-out screencap -p > 44_canli_kilit_uygulama_saatli.png
       - uses: actions/upload-artifact@v4
         with: { name: ekran-goruntuleri, path: '*.png' }
       - uses: softprops/action-gh-release@v2
