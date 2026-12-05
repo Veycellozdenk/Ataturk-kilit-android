@@ -1,5 +1,7 @@
 <resources>
     <string name="app_name">Atatürk Kilit</string>
     <string name="dream_name">Atatürk Saat Sahnesi</string>
+    <string name="parallax_ad">Atatürk Parallax</string>
+    <string name="parallax_aciklama">Telefonu eğdikçe hafifçe kayan, saatli ve sözlü Atatürk duvar kâğıdı</string>
     <style name="Theme.Kilit" parent="Theme.Material3.DayNight.NoActionBar"><item name="colorPrimary">#C8102E</item></style>
 </resources>
