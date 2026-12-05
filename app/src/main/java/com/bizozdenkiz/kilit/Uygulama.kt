@@ -47,6 +47,10 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.service.wallpaper.WallpaperService
 import android.view.SurfaceHolder
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
+import android.content.SharedPreferences
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -109,6 +113,10 @@ class Store(private val ctx: Context) {
     var gIndex: Int get() = p.getInt("gi", -1); set(v) = p.edit().putInt("gi", v).apply()
     var sIndex: Int get() = p.getInt("si", -1); set(v) = p.edit().putInt("si", v).apply()
     var sahneSaati: Boolean get() = p.getBoolean("sahneSaati", true); set(v) = p.edit().putBoolean("sahneSaati", v).apply()
+    /** Kilit ekranında telefonun kendi saati zaten var: uygulama saati orada varsayılan olarak gizli (üst üste binmesin). */
+    var kilitSaati: Boolean get() = p.getBoolean("kilitSaati", false); set(v) = p.edit().putBoolean("kilitSaati", v).apply()
+    var fotoTamEkran: Boolean get() = p.getBoolean("fotoTam", true); set(v) = p.edit().putBoolean("fotoTam", v).apply()
+    var uygulandi: Boolean get() = p.getBoolean("uygulandi", false); set(v) = p.edit().putBoolean("uygulandi", v).apply()
     var parallaxGuc: Int get() = p.getInt("pGuc", 2); set(v) = p.edit().putInt("pGuc", v).apply()
 
     /** Görsele özel yerleşim: [saat konumu, söz konumu (0 otomatik, 1 üst, 2 orta, 3 alt), saat stili (-1 genel ayar)]. */
@@ -226,6 +234,11 @@ object Cizici {
         val foto = Ataturk.bul(ctx, g?.uri)
         if (foto != null) {
             val uri = g!!.uri!!
+            if (st.fotoTamEkran) {
+                if (katman != 2) fotoTam(ctx, c, w, h, uri, y[0])
+                if (katman != 1) fotoTamUst(c, w, h, s, st, tema, if (saatCiz) saatStili else Store.SAAT_YOK, y[0] == 1, foto)
+                return bmp
+            }
             val ters = y[0] == 3
             val k = fotoKutu(ctx, uri, w, h, ters)
             if (katman != 2) fotoZemin(ctx, c, w, h, uri)
@@ -236,7 +249,7 @@ object Cizici {
         val analiz: FloatArray
         if (katman != 2) {
             val r = arkaPlan(ctx, c, w, h, g, sahne)
-            if (sahne != null && r != null) sahneSaati(c, sahne, r, tema)
+            if (sahne != null && r != null) sahneSaati(c, sahne, r, tema, saatCiz)
             analiz = sakinlik(bmp)
             if (katman == 1) return bmp
         } else {
@@ -282,7 +295,57 @@ object Cizici {
         return sk to zk
     }
 
-    private val onbellek = android.util.LruCache<String, Bitmap>(4)
+    /** Bellek sınırlı önbellek (yüksek çözünürlüklü fotoğraflar büyük yer kaplar). */
+    private val onbellek = object : android.util.LruCache<String, Bitmap>(40 * 1024 * 1024) { override fun sizeOf(k: String, v: Bitmap) = v.byteCount }
+    private val yuzler = HashMap<String, PointF?>()
+
+    /** Fotoğraftaki yüzü bulur (Android FaceDetector). Değer görsele oranla (0-1); bulunamazsa null. */
+    private fun yuz(b: Bitmap, anahtar: String): PointF? {
+        synchronized(yuzler) { if (yuzler.containsKey(anahtar)) return yuzler[anahtar] }
+        val sonuc = runCatching {
+            val s = minOf(1f, 480f / maxOf(b.width, b.height))
+            var ww = (b.width * s).toInt(); if (ww % 2 == 1) ww--
+            val hh = (b.height * s).toInt()
+            val k = Bitmap.createBitmap(ww, hh, Bitmap.Config.RGB_565)
+            Canvas(k).drawBitmap(b, null, Rect(0, 0, ww, hh), Paint(Paint.FILTER_BITMAP_FLAG))
+            val dizi = arrayOfNulls<android.media.FaceDetector.Face>(3)
+            val n = android.media.FaceDetector(ww, hh, 3).findFaces(k, dizi)
+            k.recycle()
+            if (n <= 0) null else {
+                val f = dizi.filterNotNull().maxByOrNull { it.eyesDistance() }!!
+                val p = PointF(); f.getMidPoint(p)
+                PointF(p.x / ww, (p.y + f.eyesDistance() * .4f) / hh)
+            }
+        }.getOrNull()
+        synchronized(yuzler) { yuzler[anahtar] = sonuc }
+        return sonuc
+    }
+
+    /** Tam ekran Atatürk fotoğrafı: yüz bulunur, yüz ekranın üst-orta kısmına gelecek şekilde ekranı doldurur. */
+    private fun fotoTam(ctx: Context, c: Canvas, w: Int, h: Int, uri: String, saatKonum: Int) {
+        val b = yukle(ctx, uri, w, h) ?: run { c.drawColor(0xFF1A1410.toInt()); return }
+        val f = yuz(b, uri) ?: PointF(.5f, .3f)
+        val olcek = max(w / b.width.toFloat(), h / b.height.toFloat())
+        val dw = b.width * olcek; val dh = b.height * olcek
+        val hedefY = if (saatKonum == 1) .48f else .33f
+        val ox = (w * .5f - f.x * dw).coerceIn(w - dw, 0f)
+        val oy = (h * hedefY - f.y * dh).coerceIn(h - dh, 0f)
+        c.drawBitmap(b, null, RectF(ox, oy, ox + dw, oy + dh), Paint(Paint.FILTER_BITMAP_FLAG))
+        c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), Paint().apply { shader = LinearGradient(0f, 0f, 0f, h.toFloat(),
+            intArrayOf(0x66000000, 0x00000000, 0x00000000, 0xA6000000.toInt(), 0xE6000000.toInt()), floatArrayOf(0f, .2f, .48f, .68f, 1f), Shader.TileMode.CLAMP) })
+    }
+
+    /** Tam ekran fotoğrafta saat/takvim ve söz: varsayılan alt bölümde, saat "Üst" seçilirse saat üstte. */
+    private fun fotoTamUst(c: Canvas, w: Int, h: Int, s: Soz?, st: Store, tema: Int, stil: Int, ust: Boolean, foto: Ataturk.Foto) {
+        val u = birim(w, h); val cal = Calendar.getInstance(Locale("tr"))
+        val bt = if (ust) h * .06f else h * .6f
+        val bb = if (ust) h * .2f else h * .72f
+        saatBandi(c, w, u, bt, bb, tema, stil, cal)
+        val kp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x88FFFFFF.toInt(); textSize = u * .024f; textAlign = Paint.Align.CENTER }
+        c.drawText("Atatürk" + (if (foto.yil.isNotBlank()) ", ${foto.yil}" else "") + " · Wikimedia Commons", w / 2f, h * .905f, kp)
+        if (s != null) sozBlok(c, w, u, s, st, tema, if (ust) h * .66f else bb + u * .06f, h * .885f)
+    }
+
 
     /** Görseli ekran boyutuna yakın örnekleme ile açar; hazır görseller APK içindeki assets klasöründen gelir. */
     fun yukle(ctx: Context, u: String, w: Int, h: Int): Bitmap? {
@@ -377,6 +440,12 @@ object Cizici {
         val bh = bb - bt; if (bh < u * .12f) return
         val my = (bt + bb) / 2
         val hh = "%02d".format(k.get(Calendar.HOUR_OF_DAY)); val mm = "%02d".format(k.get(Calendar.MINUTE))
+        val gun = GUNLER[k.get(Calendar.DAY_OF_WEEK) - 1]
+        if (stil == Store.SAAT_YOK || stil == Store.SAAT_YAPRAK) { // tek, büyük takvim yaprağı (saat kapalıysa yalnızca tarih)
+            val yh2 = minOf(bh * .95f, u * .44f); val yw2 = yh2 * .86f
+            yaprak(c, w / 2f - yw2 / 2, my - yh2 / 2, yw2, yh2, tema, k, if (stil == Store.SAAT_YAPRAK) "$gun · $hh:$mm" else gun, true)
+            return
+        }
         val beyaz = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textAlign = Paint.Align.CENTER; typeface = TEMA_YAZI[tema]; setShadowLayer(u * .012f, 0f, u * .003f, 0x88000000.toInt()) }
         val yh = minOf(bh * .9f, u * .4f); val yw = yh * .86f
         yaprak(c, w * .73f - yw / 2, my - yh / 2, yw, yh, tema, k, GUNLER[k.get(Calendar.DAY_OF_WEEK) - 1], true)
@@ -444,10 +513,10 @@ object Cizici {
     }
 
     /** Sahnedeki boş saat kadranına canlı akrep/yelkovan, boş takvim yaprağına bugünün tarihi. */
-    private fun sahneSaati(c: Canvas, y: Sahneler.Yer, r: FloatArray, tema: Int) {
+    private fun sahneSaati(c: Canvas, y: Sahneler.Yer, r: FloatArray, tema: Int, ibreli: Boolean) {
         val dw = r[0]; val dh = r[1]; val ox = r[2]; val oy = r[3]
         val k = Calendar.getInstance(Locale("tr"))
-        if (y.r > 0f) ibreler(c, ox + y.cx * dw, oy + y.cy * dh, y.r * dw, k, 0xFF1F1A16.toInt())
+        if (ibreli && y.r > 0f) ibreler(c, ox + y.cx * dw, oy + y.cy * dh, y.r * dw, k, 0xFF1F1A16.toInt())
         if (y.tr > y.tl) yaprak(c, ox + y.tl * dw, oy + y.tt * dh, (y.tr - y.tl) * dw, (y.tb - y.tt) * dh, tema, k, GUNLER[k.get(Calendar.DAY_OF_WEEK) - 1], false)
     }
 
@@ -509,12 +578,17 @@ object Degistirici {
         }
         val dm = ctx.resources.displayMetrics
         val w = minOf(dm.widthPixels, dm.heightPixels); val h = maxOf(dm.widthPixels, dm.heightPixels)
-        val bmp = Cizici.ciz(ctx, w, h, gl.getOrNull(st.gIndex), sl.getOrNull(st.sIndex), st)
+        // Sabit resimdeki saat ilerlemez: saat çizilmez (tarih çizilir). Canlı saat parallax modunda ve ekran koruyucuda.
+        val bmp = Cizici.ciz(ctx, w, h, gl.getOrNull(st.gIndex), sl.getOrNull(st.sIndex), st, saatCiz = false)
         val wm = WallpaperManager.getInstance(ctx)
         val bayrak = when (st.hedef) { Store.HEDEF_ANA -> WallpaperManager.FLAG_SYSTEM; Store.HEDEF_IKISI -> WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK; else -> WallpaperManager.FLAG_LOCK }
         // Parallax canlı duvar kâğıdımız açıksa ana ekranı o kendisi çizer; yalnızca kilit ekranına resim basılır.
         val bizimCanli = runCatching { wm.wallpaperInfo?.packageName == ctx.packageName }.getOrDefault(false)
-        val son = if (bizimCanli) bayrak and WallpaperManager.FLAG_SYSTEM.inv() else bayrak
+        // Kilit ekranının ayrı bir duvar kâğıdı yoksa parallax hem ana hem kilit ekranını çiziyor demektir: üstüne sabit resim basılmaz.
+        val kilitAyri = runCatching { wm.getWallpaperId(WallpaperManager.FLAG_LOCK) >= 0 }.getOrDefault(true)
+        var son = bayrak
+        if (bizimCanli) { son = son and WallpaperManager.FLAG_SYSTEM.inv(); if (!kilitAyri) son = son and WallpaperManager.FLAG_LOCK.inv() }
+        st.uygulandi = true
         if (son != 0) wm.setBitmap(bmp, null, true, son)
         bmp.recycle()
     }
@@ -583,6 +657,19 @@ class ParallaxDuvar : WallpaperService() {
         private var arkaB: Bitmap? = null; private var ustB: Bitmap? = null
         private var gx = 0f; private var gy = 0f; private var bx = Float.NaN; private var by = 0f
         private var w = 0; private var hg = 0; private var sonCizim = 0L
+        private val gecikmeli = Runnable { hazirla() }
+        private fun yakinda() { h.removeCallbacks(gecikmeli); h.postDelayed(gecikmeli, 300) }
+        /** Ayar değişince (saat stili, görsel, yerleşim) hemen yeniden çizilir. */
+        private val ayarDinle = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> yakinda() }
+        /** Kilit açılınca/ekran açılınca: kilit ekranında saat gizli, ana ekranda görünür. */
+        private val alici = object : BroadcastReceiver() { override fun onReceive(c: Context?, i: Intent?) { yakinda() } }
+
+        override fun onCreate(holder: SurfaceHolder) {
+            super.onCreate(holder)
+            getSharedPreferences("kilit", Context.MODE_PRIVATE).registerOnSharedPreferenceChangeListener(ayarDinle)
+            val f = IntentFilter().apply { addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_USER_PRESENT) }
+            runCatching { if (Build.VERSION.SDK_INT >= 33) registerReceiver(alici, f, Context.RECEIVER_NOT_EXPORTED) else registerReceiver(alici, f) }
+        }
         private val dakika = object : Runnable { override fun run() { hazirla(); h.postDelayed(this, 60_000L - System.currentTimeMillis() % 60_000L) } }
 
         override fun onSurfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
@@ -596,7 +683,12 @@ class ParallaxDuvar : WallpaperService() {
                 h.removeCallbacks(dakika); h.post(dakika)
             } else { sm?.unregisterListener(this); h.removeCallbacks(dakika) }
         }
-        override fun onDestroy() { sm?.unregisterListener(this); h.removeCallbacks(dakika); is_.shutdown(); super.onDestroy() }
+        override fun onDestroy() {
+            sm?.unregisterListener(this); h.removeCallbacks(dakika); h.removeCallbacks(gecikmeli); is_.shutdown()
+            getSharedPreferences("kilit", Context.MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(ayarDinle)
+            runCatching { unregisterReceiver(alici) }
+            super.onDestroy()
+        }
         override fun onAccuracyChanged(s: Sensor?, a: Int) {}
         override fun onSensorChanged(e: SensorEvent) {
             val x = e.values[0]; val y = e.values[1]
@@ -616,8 +708,10 @@ class ParallaxDuvar : WallpaperService() {
                     if (st.sIndex !in sl.indices) st.sIndex = st.sec(sl, { it.acik }, st.sozRastgele, -1)
                     val g = gl.getOrNull(st.gIndex); val s = sl.getOrNull(st.sIndex)
                     val k = 1f + .04f * st.parallaxGuc.coerceIn(1, 3)
-                    val a = Cizici.ciz(ctx, (ww * k).toInt(), (hh * k).toInt(), g, s, st, katman = 1)
-                    val u = Cizici.ciz(ctx, ww, hh, g, s, st, katman = 2)
+                    val kilitli = (ctx.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager)?.isKeyguardLocked == true
+                    val saatli = !kilitli || st.kilitSaati
+                    val a = Cizici.ciz(ctx, (ww * k).toInt(), (hh * k).toInt(), g, s, st, saatCiz = saatli, katman = 1)
+                    val u = Cizici.ciz(ctx, ww, hh, g, s, st, saatCiz = saatli, katman = 2)
                     h.post { arkaB = a; ustB = u; ciz() }
                 }
             }
@@ -718,6 +812,12 @@ class MainActivity : AppCompatActivity() {
         st = Store(this)
         if (intent.hasExtra("uiTema")) st.uiTema = intent.getIntExtra("uiTema", 0)
         if (intent.hasExtra("sayfa")) sayfa = intent.getIntExtra("sayfa", 0)
+        // Test/kısayol ekstraları (emülatör testleri bunları kullanır)
+        if (intent.hasExtra("secGorsel")) st.gIndex = intent.getIntExtra("secGorsel", 0)
+        if (intent.hasExtra("saatStili")) st.saatStili = intent.getIntExtra("saatStili", Store.SAAT_DIJITAL)
+        if (intent.hasExtra("kilitSaati")) st.kilitSaati = intent.getBooleanExtra("kilitSaati", false)
+        if (intent.getBooleanExtra("uygula", false)) { st.hedef = Store.HEDEF_IKISI
+            Thread { runCatching { Degistirici.uygula(this, false) }; runOnUiThread { finish() } }.start(); return }
         if (intent.hasExtra("tamEkranTema")) { tamEkran(intent.getIntExtra("tamEkranTema", 0)); return }
         kur()
     }
@@ -857,8 +957,8 @@ class MainActivity : AppCompatActivity() {
         bolum("Dönüş")
         val g = kart()
         satir(g, "🔀", "Rastgele sıra", anahtar(st.gorselRastgele) { st.gorselRastgele = it })
-        satir(g, "🇹🇷", "Yalnızca Atatürk fotoğrafları", deger("")) { val x = st.gorseller(); x.forEach { it.acik = it.uri?.startsWith("asset:ataturk/") == true }; st.kaydetGorseller(x); yenile() }
-        satir(g, "🕰️", "Yalnızca saatli sahneler", deger("")) { val x = st.gorseller(); x.forEach { it.acik = Sahneler.bul(this, it.uri) != null }; st.kaydetGorseller(x); yenile() }
+        satir(g, "🇹🇷", "Yalnızca Atatürk fotoğrafları", deger("")) { val x = st.gorseller(); x.forEach { it.acik = it.uri?.startsWith("asset:ataturk/") == true }; st.kaydetGorseller(x); ilkSecili(x); yenile(); yeniden() }
+        satir(g, "🕰️", "Yalnızca saatli sahneler", deger("")) { val x = st.gorseller(); x.forEach { it.acik = Sahneler.bul(this, it.uri) != null }; st.kaydetGorseller(x); ilkSecili(x); yenile(); yeniden() }
         satir(g, "✅", "Hepsini seç", deger(""), true) { val x = st.gorseller(); x.forEach { it.acik = true }; st.kaydetGorseller(x); yenile() }
         ekle(g, 0)
     }
@@ -979,11 +1079,14 @@ class MainActivity : AppCompatActivity() {
         ekle(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(lk) }, 0)
         kilitTemalari()
         val g2 = kart()
-        satir(g2, "🕰️", "Saat stili", deger(SAAT_AD[st.saatStili.coerceIn(0, 4)])) { secDialog("Saat stili", SAAT_AD, st.saatStili) { st.saatStili = it; yenile() } }
-        satir(g2, "⏰", "Sahnedeki saate canlı ibre ve tarih", anahtar(st.sahneSaati) { st.sahneSaati = it })
+        satir(g2, "🕰️", "Saat stili", deger(SAAT_AD[st.saatStili.coerceIn(0, 4)])) { secDialog("Saat stili", SAAT_AD, st.saatStili) { st.saatStili = it; yenile(); yeniden() } }
+        satir(g2, "⏰", "Sahnedeki saate canlı ibre ve tarih", anahtar(st.sahneSaati) { st.sahneSaati = it; yeniden() })
+        satir(g2, "🔒", "Kilit ekranında uygulama saati", anahtar(st.kilitSaati) { st.kilitSaati = it; yeniden() })
+        satir(g2, "🖼️", "Atatürk fotoğrafları tam ekran", anahtar(st.fotoTamEkran) { st.fotoTamEkran = it; yeniden() })
         satir(g2, "✅", "Yalnızca doğrulanmış sözler", anahtar(st.yalnizDogrulanmis) { st.yalnizDogrulanmis = it })
         satir(g2, "📖", "Kaynak satırını göster", anahtar(st.kaynakGoster) { st.kaynakGoster = it }, true)
         ekle(g2, 12)
+        ekle(yazi("Kilit ekranında telefonun kendi saati her zaman görünür. Uygulamanın saati onunla üst üste binmesin diye kilit ekranında kapalıdır; isterseniz açabilirsiniz. Sabit duvar kâğıdına saat çizilmez, çünkü resimdeki saat ilerlemez (tarih çizilir). Dakika dakika ilerleyen saat parallax canlı duvar kâğıdında ve ekran koruyucuda görünür.", 12f, t.soluk).apply { setPadding(px(4), 0, px(4), 0) }, 8)
         bolum("Parallax (hareketli derinlik)")
         val gp = kart()
         satir(gp, "✨", "Parallax duvar kâğıdını kur", deger("")) { parallaxKur() }
@@ -993,7 +1096,7 @@ class MainActivity : AppCompatActivity() {
         bolum("Diğer")
         val g3 = kart()
         satir(g3, "🌙", "Ekran koruyucu (şarjdayken)", deger("")) { runCatching { startActivity(Intent(Settings.ACTION_DREAM_SETTINGS)) } }
-        satir(g3, "ℹ️", "Sürüm", deger("1.0").apply { text = "1.0" }, true)
+        satir(g3, "ℹ️", "Sürüm", deger("1.1").apply { text = "1.1" }, true)
         ekle(g3, 0)
     }
 
@@ -1005,7 +1108,7 @@ class MainActivity : AppCompatActivity() {
             val sec = i == st.tema
             val k = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(px(5), px(5), px(5), px(5))
                 background = sekil(t.kart, 16, t.cerceve).apply { if (sec) setStroke(px(2), t.vurgu) }
-                setOnClickListener { st.tema = i; st.saatStili = Cizici.TEMA_SAAT[i]; yenile() } }
+                setOnClickListener { st.tema = i; st.saatStili = Cizici.TEMA_SAAT[i]; yenile(); yeniden() } }
             val iv = ImageView(this).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
             yuvarlat(iv, 12)
             k.addView(iv, LinearLayout.LayoutParams(px(104), px(225)))
@@ -1015,6 +1118,14 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** Ayar değişince duvar kâğıdı daha önce uygulandıysa hemen yeniden uygulanır (parallax kendi kendini yeniler). */
+    private fun yeniden() {
+        arka.execute { if (st.uygulandi) runCatching { Degistirici.uygula(this, false) } }
+        if (sayfa == 0) onizle()
+    }
+    /** Seçim değişince şu anki görsel seçili değilse ilk seçili görsele geçilir. */
+    private fun ilkSecili(x: List<Gorsel>) { if (x.getOrNull(st.gIndex)?.acik != true) st.gIndex = x.indexOfFirst { it.acik } }
+
     /** Görsele özel saat/söz konumu ve saat stili; "Otomatik" görselin boş alanını kendisi bulur. */
     private fun yerlesimDialog(g: Gorsel) {
         val y = st.yerlesim(g.id)
@@ -1022,10 +1133,10 @@ class MainActivity : AppCompatActivity() {
             "Saat stili: ${if (y[2] < 0) "Genel ayar" else SAAT_AD[y[2].coerceIn(0, 4)]}", "Otomatiğe döndür")
         AlertDialog.Builder(this).setTitle(g.ad).setItems(ops) { _, w ->
             when (w) {
-                0 -> secDialog("Saat konumu", Cizici.KONUM_AD, y[0]) { y[0] = it; st.kaydetYerlesim(g.id, y); yerlesimDialog(g) }
-                1 -> secDialog("Söz konumu", Cizici.KONUM_AD, y[1]) { y[1] = it; st.kaydetYerlesim(g.id, y); yerlesimDialog(g) }
-                2 -> secDialog("Saat stili", listOf("Genel ayar") + SAAT_AD, y[2] + 1) { y[2] = it - 1; st.kaydetYerlesim(g.id, y); yerlesimDialog(g) }
-                else -> { st.kaydetYerlesim(g.id, intArrayOf(0, 0, -1)); yerlesimDialog(g) }
+                0 -> secDialog("Saat konumu", Cizici.KONUM_AD, y[0]) { y[0] = it; st.kaydetYerlesim(g.id, y); yeniden(); yerlesimDialog(g) }
+                1 -> secDialog("Söz konumu", Cizici.KONUM_AD, y[1]) { y[1] = it; st.kaydetYerlesim(g.id, y); yeniden(); yerlesimDialog(g) }
+                2 -> secDialog("Saat stili", listOf("Genel ayar") + SAAT_AD, y[2] + 1) { y[2] = it - 1; st.kaydetYerlesim(g.id, y); yeniden(); yerlesimDialog(g) }
+                else -> { st.kaydetYerlesim(g.id, intArrayOf(0, 0, -1)); yeniden(); yerlesimDialog(g) }
             } }
             .setPositiveButton("Önizle") { _, _ -> st.gIndex = st.gorseller().indexOfFirst { it.id == g.id }; sayfa = 0; kur() }
             .setNegativeButton("Kapat", null).show()
