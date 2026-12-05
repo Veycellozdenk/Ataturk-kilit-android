@@ -28,6 +28,7 @@ jobs:
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { name: ataturk-kilit-apk }
       - name: KVM
@@ -45,13 +46,19 @@ jobs:
           script: |
             adb install -r AtaturkKilit.apk
             adb shell settings put secure immersive_mode_confirmations confirmed
-            for u in 0 1 3; do for s in 0 3; do adb shell am start -S -n com.bizozdenkiz.kilit/.MainActivity --ei uiTema $u --ei sayfa $s; sleep 7; adb exec-out screencap -p > ui${u}_sayfa${s}.png; done; done
-            for s in 1 2; do adb shell am start -S -n com.bizozdenkiz.kilit/.MainActivity --ei uiTema 0 --ei sayfa $s; sleep 7; adb exec-out screencap -p > ui0_sayfa${s}.png; done
-            adb shell input swipe 540 2000 540 600 500
-            sleep 3
-            adb exec-out screencap -p > ui0_sayfa2_kaydir.png
-            n=0; for g in 0 4 9 15 22 30 41; do n=$((n+1)); adb shell am start -S -n com.bizozdenkiz.kilit/.MainActivity --ei tamEkranTema $((n%5)) --ei gorsel $g --ei soz $((g*3)) --ei saat $((n%4+1)); sleep 6; adb exec-out screencap -p > ataturk_$g.png; done
-            for g in 47 48 49 50 51 52 53 54 55 56; do adb shell am start -S -n com.bizozdenkiz.kilit/.MainActivity --ei tamEkranTema 0 --ei gorsel $g --ei soz $g; sleep 6; adb exec-out screencap -p > sahne_$g.png; done
+            adb shell am start -S -n com.bizozdenkiz.kilit/.MainActivity --ei uiTema 0 --ei sayfa 0; sleep 8; adb exec-out screencap -p > 01_ana_sayfa.png
+            adb shell am start -S -n com.bizozdenkiz.kilit/.MainActivity --ei uiTema 0 --ei sayfa 3; sleep 7; adb exec-out screencap -p > 02_ayarlar.png
+            adb shell input swipe 540 2000 540 500 500; sleep 3; adb exec-out screencap -p > 03_ayarlar_kaydir.png
+            for s in 1 2 3 4; do adb shell am start -S -n com.bizozdenkiz.kilit/.MainActivity --ei tamEkranTema 0 --ei gorsel $((s*9-5)) --ei soz $((s*7)) --ei saat $s; sleep 6; adb exec-out screencap -p > 1${s}_foto_saat_stili.png; done
+            for g in 47 50 53 56; do adb shell am start -S -n com.bizozdenkiz.kilit/.MainActivity --ei tamEkranTema 0 --ei gorsel $g --ei soz $g; sleep 6; adb exec-out screencap -p > 2_sahne_$g.png; done
+            adb shell am start -S -n com.bizozdenkiz.kilit/.MainActivity --ei secGorsel 2 --ez uygula true; sleep 10; adb shell input keyevent 26; sleep 2; adb shell input keyevent 224; sleep 4; adb exec-out screencap -p > 31_kilit_sabit_foto.png; adb shell wm dismiss-keyguard; sleep 2
+            adb shell am start -S -n com.bizozdenkiz.kilit/.MainActivity --ei secGorsel 48 --ez uygula true; sleep 10; adb shell input keyevent 26; sleep 2; adb shell input keyevent 224; sleep 4; adb exec-out screencap -p > 32_kilit_sabit_sahne.png; adb shell wm dismiss-keyguard; sleep 2
+            adb shell am start -S -n com.bizozdenkiz.kilit/.MainActivity --ei secGorsel 10 --ei saatStili 2; sleep 5; adb shell input keyevent 3; sleep 2
+            adb shell am start -a android.service.wallpaper.CHANGE_LIVE_WALLPAPER --ecn android.service.wallpaper.extra.LIVE_WALLPAPER_COMPONENT com.bizozdenkiz.kilit/.ParallaxDuvar; sleep 8; adb exec-out screencap -p > 40_canli_onizleme.png
+            bash .github/dokun.sh "Set wallpaper"; sleep 4; adb exec-out screencap -p > 41_canli_secim.png
+            bash .github/dokun.sh "Home and lock screens"; sleep 6; adb shell input keyevent 3; sleep 5; adb exec-out screencap -p > 42_canli_ana_ekran.png
+            adb shell input keyevent 26; sleep 2; adb shell input keyevent 224; sleep 5; adb exec-out screencap -p > 43_canli_kilit_ekrani.png; adb shell wm dismiss-keyguard; sleep 2
+            adb shell am start -S -n com.bizozdenkiz.kilit/.MainActivity --ez kilitSaati true; sleep 4; adb shell input keyevent 3; sleep 2; adb shell input keyevent 26; sleep 2; adb shell input keyevent 224; sleep 5; adb exec-out screencap -p > 44_canli_kilit_uygulama_saatli.png
       - uses: actions/upload-artifact@v4
         with: { name: ekran-goruntuleri, path: '*.png' }
       - uses: softprops/action-gh-release@v2
