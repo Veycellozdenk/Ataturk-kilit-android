@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">Atatürk Kilit</string>
+    <string name="dream_name">Atatürk Saat Sahnesi</string>
+    <style name="Theme.Kilit" parent="Theme.Material3.DayNight.NoActionBar"><item name="colorPrimary">#C8102E</item></style>
+</resources>
