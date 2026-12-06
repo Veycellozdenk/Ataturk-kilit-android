@@ -194,11 +194,14 @@ object Ataturk {
 
 /** Kendi saat kadranı ve takvim yaprağı olan sahneler. Konumlar görsele oranla (0-1): assets/sahneler/yerler.tsv */
 object Sahneler {
-    class Yer(val ad: String, val cx: Float, val cy: Float, val r: Float, val tl: Float, val tt: Float, val tr: Float, val tb: Float)
+    /** fl..fb: masadaki/duvardaki boş çerçevenin iç alanı (yoksa 0); içine saatlik bir Atatürk fotoğrafı yerleştirilir. */
+    class Yer(val ad: String, val cx: Float, val cy: Float, val r: Float, val tl: Float, val tt: Float, val tr: Float, val tb: Float,
+              val fl: Float = 0f, val ft: Float = 0f, val fr: Float = 0f, val fb: Float = 0f)
     @Volatile private var m: Map<String, Yer>? = null
     fun liste(ctx: Context): Map<String, Yer> = m ?: LinkedHashMap<String, Yer>().also { h ->
         runCatching { ctx.assets.open("sahneler/yerler.tsv").bufferedReader(Charsets.UTF_8).readLines().filter { it.isNotBlank() && !it.startsWith("#") }
-            .forEach { s -> val a = s.split('\t'); if (a.size >= 9) h[a[0]] = Yer(a[1], a[2].toFloat(), a[3].toFloat(), a[4].toFloat(), a[5].toFloat(), a[6].toFloat(), a[7].toFloat(), a[8].toFloat()) } }
+            .forEach { s -> val a = s.split('\t'); if (a.size >= 9) h[a[0]] = Yer(a[1], a[2].toFloat(), a[3].toFloat(), a[4].toFloat(), a[5].toFloat(), a[6].toFloat(), a[7].toFloat(), a[8].toFloat(),
+                if (a.size >= 13) a[9].toFloat() else 0f, if (a.size >= 13) a[10].toFloat() else 0f, if (a.size >= 13) a[11].toFloat() else 0f, if (a.size >= 13) a[12].toFloat() else 0f) } }
         m = h }
     fun bul(ctx: Context, uri: String?): Yer? = if (uri == null || !uri.startsWith("asset:sahneler/")) null else liste(ctx)[uri.removePrefix("asset:sahneler/")]
 }
@@ -254,7 +257,7 @@ object Cizici {
         val analiz: FloatArray
         if (katman != 2) {
             val r = arkaPlan(ctx, c, w, h, g, sahne)
-            if (sahne != null && r != null) sahneSaati(c, sahne, r, tema, ibre)
+            if (sahne != null && r != null) { cerceveFoto(ctx, c, sahne, r); sahneSaati(c, sahne, r, tema, ibre) }
             analiz = sakinlik(bmp)
             if (katman == 1) return bmp
         } else {
@@ -272,10 +275,9 @@ object Cizici {
         // Saati ve takvimi altta olan sahnelerde söz, eşyaların hemen üstündeki boş duvara konur (telefon saati ortada büyük değilse).
         // Saati ve takvimi altta olan sahnelerde üst kısım telefonun saatine bırakılır; söz eşyaların altındaki masaya sığdırılır.
         if (sahne != null && y[1] == 0) {
-            val ustK = minOf(sahne.cy - sahne.r * w / h, if (sahne.tr > sahne.tl) sahne.tt else 1f)
-            if (ustK > .42f) {
-                val altK = maxOf(sahne.cy + sahne.r * w / h, sahne.tb)
-                if (s != null) sozBlok(c, w, u, s, st, tema, h * (altK + .015f), h * .875f)
+            val altK = maxOf(sahne.cy + sahne.r * w / h, if (sahne.tr > sahne.tl) sahne.tb else 0f)
+            if (altK < .77f) {
+                if (s != null) sozBlok(c, w, u, s, st, tema, h * (altK + .015f), h * .855f)
                 return bmp
             }
         }
@@ -304,8 +306,9 @@ object Cizici {
 
     /** Saat ve söz için bant seçer: 0 üst, 1 orta, 2 alt. Kullanıcı seçimi (1-3) varsa o kullanılır. */
     private fun konumlar(p: FloatArray, saatY: Int, sozY: Int, saatVar: Boolean): Pair<Int, Int> {
-        val sk = if (saatY > 0) saatY - 1 else if (p[0] <= p[1] * 1.2f) 0 else 1
-        var zk = if (sozY > 0) sozY - 1 else if (sk == 2) 0 else if (sk == 1 || p[2] <= p[1] * 1.2f) 2 else 1
+        // Otomatikte üst bölge hiç kullanılmaz: orası telefonun kendi kilit saatine (Xiaomi vb.) ayrılır.
+        val sk = if (saatY > 0) saatY - 1 else 2
+        var zk = if (sozY > 0) sozY - 1 else if (saatVar) 1 else 2
         if (saatVar && zk == sk) zk = if (sk == 2) 0 else 2
         return sk to zk
     }
@@ -359,11 +362,11 @@ object Cizici {
         val bt = if (ust) h * .115f else h * (.6f - .08f * e)
         val bb = if (ust) h * (.23f + .07f * e) else h * (.72f + .04f * e)
         val kp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x88FFFFFF.toInt(); textSize = u * .024f; textAlign = Paint.Align.CENTER }
-        c.drawText("Atatürk" + (if (foto.yil.isNotBlank()) ", ${foto.yil}" else "") + " · Wikimedia Commons", w / 2f, h * .905f, kp)
+        c.drawText("Atatürk" + (if (foto.yil.isNotBlank()) ", ${foto.yil}" else "") + " · Wikimedia Commons", w / 2f, if (ust) bb + u * .04f else bt - u * .025f, kp)
         // Saat kapalıysa (kilit ekranı: telefonun kendi saati ve tarihi görünür) ortayı boş bırak, yalnızca söz en altta.
-        if (stil == Store.SAAT_YOK) { if (s != null) sozBlok(c, w, u, s, st, tema, h * .68f, h * .885f); return }
+        if (stil == Store.SAAT_YOK) { if (s != null) sozBlok(c, w, u, s, st, tema, h * .62f, h * .855f); return }
         saatBandi(c, w, u, bt, bb, tema, stil, cal)
-        if (s != null) sozBlok(c, w, u, s, st, tema, if (ust) maxOf(h * .66f, bb + u * .06f) else bb + u * .06f, h * .885f)
+        if (s != null) sozBlok(c, w, u, s, st, tema, if (ust) maxOf(h * .62f, bb + u * .09f) else bb + u * .05f, h * .855f)
     }
 
 
@@ -557,6 +560,23 @@ object Cizici {
         c.drawText("${k.get(Calendar.DAY_OF_MONTH)}", mx, t + yh * (if (zeminli) .65f else .7f), y)
         y.color = 0xFF2A2A2A.toInt(); y.typeface = Typeface.SERIF; y.textSize = minOf(yw * .1f, yh * .09f)
         c.drawText(altYazi, mx, t + yh * (if (zeminli) .86f else .88f), y)
+    }
+
+    /** Sahnedeki boş çerçeveye saatlik değişen bir Atatürk fotoğrafı (ortalı kırpma, hafif iç gölge). */
+    private fun cerceveFoto(ctx: Context, c: Canvas, y: Sahneler.Yer, r: FloatArray) {
+        if (y.fr <= y.fl || y.fb <= y.ft) return
+        val fl = Ataturk.liste(ctx); if (fl.isEmpty()) return
+        val k = Calendar.getInstance()
+        val f = fl[(k.get(Calendar.DAY_OF_YEAR) * 24 + k.get(Calendar.HOUR_OF_DAY)) % fl.size]
+        val dw = r[0]; val dh = r[1]; val ox = r[2]; val oy = r[3]
+        val hedef = RectF(ox + y.fl * dw, oy + y.ft * dh, ox + y.fr * dw, oy + y.fb * dh)
+        val b = yukle(ctx, "asset:ataturk/" + f.dosya, hedef.width().toInt().coerceAtLeast(1), hedef.height().toInt().coerceAtLeast(1)) ?: return
+        val oran = maxOf(hedef.width() / b.width, hedef.height() / b.height)
+        val sw = hedef.width() / oran; val sh = hedef.height() / oran
+        val sx = (b.width - sw) / 2f; val sy = ((b.height - sh) * .25f).coerceAtLeast(0f)
+        c.drawBitmap(b, Rect(sx.toInt(), sy.toInt(), (sx + sw).toInt(), (sy + sh).toInt()), hedef, Paint(Paint.FILTER_BITMAP_FLAG))
+        val g = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = hedef.width() * .03f; color = 0x55000000 }
+        c.drawRect(hedef, g)
     }
 
     /** Sahnedeki boş saat kadranına canlı akrep/yelkovan, boş takvim yaprağına bugünün tarihi. */
@@ -875,6 +895,7 @@ class MainActivity : AppCompatActivity() {
         if (intent.hasExtra("saatStili")) st.saatStili = intent.getIntExtra("saatStili", Store.SAAT_DIJITAL)
         if (intent.hasExtra("kilitSaati")) st.kilitSaati = intent.getBooleanExtra("kilitSaati", false)
         if (intent.hasExtra("telSaat")) st.telSaat = intent.getIntExtra("telSaat", 0)
+        if (intent.hasExtra("saatBoyut")) st.saatBoyut = intent.getIntExtra("saatBoyut", 2)
         if (intent.getBooleanExtra("uygula", false)) { st.hedef = Store.HEDEF_IKISI
             Thread { runCatching { Degistirici.uygula(this, false) }; runOnUiThread { finish() } }.start(); return }
         if (intent.hasExtra("tamEkranTema")) { tamEkran(intent.getIntExtra("tamEkranTema", 0)); return }
