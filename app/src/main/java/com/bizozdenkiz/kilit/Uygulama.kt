@@ -342,8 +342,9 @@ object Cizici {
     private fun fotoTamUst(c: Canvas, w: Int, h: Int, s: Soz?, st: Store, tema: Int, stil: Int, ust: Boolean, foto: Ataturk.Foto) {
         val u = birim(w, h); val cal = Calendar.getInstance(Locale("tr"))
         val e = listOf(0f, .5f, 1f)[st.saatBoyut.coerceIn(0, 2)] // Küçük / Orta / Büyük
-        val bt = if (ust) h * .05f else h * (.6f - .08f * e)
-        val bb = if (ust) h * (.17f + .11f * e) else h * (.72f + .04f * e)
+        // Üstte: telefonun tarih satırının altından başlar, büyük kilit saatine (≈ .3h) inmez.
+        val bt = if (ust) h * .115f else h * (.6f - .08f * e)
+        val bb = if (ust) h * (.23f + .07f * e) else h * (.72f + .04f * e)
         val kp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x88FFFFFF.toInt(); textSize = u * .024f; textAlign = Paint.Align.CENTER }
         c.drawText("Atatürk" + (if (foto.yil.isNotBlank()) ", ${foto.yil}" else "") + " · Wikimedia Commons", w / 2f, h * .905f, kp)
         // Saat kapalıysa (kilit ekranı: telefonun kendi saati ve tarihi görünür) ortayı boş bırak, yalnızca söz en altta.
