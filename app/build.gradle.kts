@@ -5,8 +5,10 @@ android {
     defaultConfig {
         applicationId = "com.bizozdenkiz.kilit"
         minSdk = 26; targetSdk = 35
-        versionCode = 11; versionName = "1.1"
+        versionCode = 100 + (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0); versionName = "1.1"
     }
+    // Sabit imza: her derleme aynı anahtarla imzalanır, telefondaki uygulama silinmeden güncellenebilir.
+    signingConfigs { getByName("debug") { val f = file("sabit.keystore"); if (f.exists()) { storeFile = f; storePassword = "android"; keyAlias = "androiddebugkey"; keyPassword = "android" } } }
     buildTypes { release { isMinifyEnabled = false; signingConfig = signingConfigs.getByName("debug") } }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
