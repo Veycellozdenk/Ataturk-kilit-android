@@ -88,6 +88,11 @@ class Store(private val ctx: Context) {
 
     /** APK ile gelen yeni görselleri (Atatürk fotoğrafları, saatli sahneler) kayıtlı listenin başına bir kez ekler. */
     private fun senkron() {
+        // Saati üstte olan eski sahneler telefonun kilit saatiyle çakışır: bir kez kapatılır (elle açılabilir).
+        if (!p.getBoolean("ustSaatliKapali", false)) {
+            p.getString("gorseller", null)?.let { s -> val a = JSONArray(s); for (i in 0 until a.length()) a.getJSONObject(i).let { o -> if (o.getString("id").startsWith("nyeni")) o.put("acik", false) }; p.edit().putString("gorseller", a.toString()).apply() }
+            p.edit().putBoolean("ustSaatliKapali", true).apply()
+        }
         val eski = p.getString("gorseller", null) ?: return
         val gorulen = p.getStringSet("gorulen", emptySet()) ?: emptySet()
         val hazir = yeniGorseller(ctx).filter { it.id !in gorulen }
@@ -95,7 +100,7 @@ class Store(private val ctx: Context) {
         val a = JSONArray(eski); val ids = HashSet<String>()
         for (i in 0 until a.length()) ids.add(a.getJSONObject(i).getString("id"))
         val yeni = JSONArray()
-        hazir.filter { it.id !in ids }.forEach { g -> yeni.put(JSONObject().put("id", g.id).put("ad", g.ad).put("uri", g.uri).put("sahne", -1).put("acik", true)) }
+        hazir.filter { it.id !in ids }.forEach { g -> yeni.put(JSONObject().put("id", g.id).put("ad", g.ad).put("uri", g.uri).put("sahne", -1).put("acik", g.acik)) }
         for (i in 0 until a.length()) yeni.put(a.getJSONObject(i))
         p.edit().putString("gorseller", yeni.toString()).putStringSet("gorulen", gorulen + hazir.map { it.id }).apply()
     }
@@ -209,7 +214,7 @@ object Sahneler {
 @Volatile private var yeniOnbellek: List<Gorsel>? = null
 /** APK ile gelen yeni görseller: önce Atatürk fotoğrafları, sonra canlı saatli sahneler. */
 fun yeniGorseller(ctx: Context): List<Gorsel> = yeniOnbellek ?: (Ataturk.liste(ctx).map { a -> Gorsel("a${a.dosya}", "Atatürk" + (if (a.yil.isNotBlank()) " · ${a.yil}" else ""), "asset:ataturk/${a.dosya}", -1) } +
-    Sahneler.liste(ctx).map { (d, y) -> Gorsel("n$d", y.ad, "asset:sahneler/$d", -1) }).also { yeniOnbellek = it }
+    Sahneler.liste(ctx).map { (d, y) -> Gorsel("n$d", y.ad, "asset:sahneler/$d", -1, !d.startsWith("yeni")) }).also { yeniOnbellek = it }
 
 /** Görsel + saat + söz katmanlarını tek bir bitmap'e çizer. Bütün ölçüler ekranın kısa kenarına oranlanır: her telefonda aynı oranda görünür. */
 object Cizici {
