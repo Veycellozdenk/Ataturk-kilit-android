@@ -432,7 +432,7 @@ object Cizici {
         val u = birim(w, h); val cal = Calendar.getInstance(Locale("tr"))
         val p = plan(ctx, w, h, uri, st, stil, ust); val bt = p[0]; val bb = p[1]
         val kp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x88FFFFFF.toInt(); textSize = u * .024f; textAlign = Paint.Align.CENTER }
-        val kunye = "Atatürk" + (if (foto.yil.isNotBlank()) ", ${foto.yil}" else "") + " · Wikimedia Commons"
+        val kunye = "Atatürk" + (if (foto.yil.isNotBlank()) ", ${foto.yil}" else "") + " · Wikimedia Commons · YZ ile iyileştirildi"
         if (stil == Store.SAAT_YOK) { c.drawText(kunye, w / 2f, h * .605f, kp); if (s != null) sozBlok(c, w, u, s, st, tema, h * .62f, h * .855f); return }
         c.drawText(kunye, w / 2f, if (ust) bb + u * .04f else bt - u * .02f, kp)
         saatBandi(c, w, u, bt, bb, tema, stil, cal)
