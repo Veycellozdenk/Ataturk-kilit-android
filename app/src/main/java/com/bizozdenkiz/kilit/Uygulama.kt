@@ -379,7 +379,7 @@ object Cizici {
             val yuzH = if (b != null && f != null) f.height() * b.height * dolgu else 0f
             val bb = h * .76f
             var r = floatArrayOf(h * .6f, bb, ustSinir, h * .585f)
-            for (seviye in st.saatBoyut.coerceIn(0, 2) downTo 0) {
+            for (seviye in st.saatBoyut.coerceIn(0, 2) downTo minOf(1, st.saatBoyut.coerceIn(0, 2))) {
                 val bt = bb - kartH(w, u, h * (.12f + .06f * seviye), stil) / .92f
                 r = floatArrayOf(bt, bb, ustSinir, bt - h * .015f)
                 if (yuzH <= (r[3] - r[2]) * .96f) break
@@ -414,13 +414,13 @@ object Cizici {
         val fp = Paint(Paint.FILTER_BITMAP_FLAG)
         if (ox > .5f || oy > .5f || ox + dw < w - .5f || oy + dh < h - .5f) {
             // Boş kalan kenarlar: aynı fotoğrafın iki aşamada büyütülmüş, yumuşak bulanık ve koyulaştırılmış hâli
-            val k1 = Bitmap.createScaledBitmap(b, maxOf(2, b.width / 40), maxOf(2, b.height / 40), true)
+            var k1 = b; while (k1.width > 48 && k1.height > 48) { val n = Bitmap.createScaledBitmap(k1, k1.width / 2, k1.height / 2, true); if (k1 !== b) k1.recycle(); k1 = n }
             val k2 = Bitmap.createBitmap(maxOf(2, w / 10), maxOf(2, h / 10), Bitmap.Config.ARGB_8888)
             val ko = max(k2.width / k1.width.toFloat(), k2.height / k1.height.toFloat())
             Canvas(k2).drawBitmap(k1, null, RectF((k2.width - k1.width * ko) / 2f, (k2.height - k1.height * ko) / 2f, (k2.width + k1.width * ko) / 2f, (k2.height + k1.height * ko) / 2f), fp)
             c.drawBitmap(k2, null, RectF(0f, 0f, w.toFloat(), h.toFloat()), fp)
             c.drawColor(0x99000000.toInt())
-            k1.recycle(); k2.recycle()
+            if (k1 !== b) k1.recycle(); k2.recycle()
             c.drawRect(RectF(ox, oy, ox + dw, oy + dh), Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x88000000.toInt(); maskFilter = BlurMaskFilter(birim(w, h) * .04f, BlurMaskFilter.Blur.OUTER) })
         }
         c.drawBitmap(b, null, RectF(ox, oy, ox + dw, oy + dh), fp)
