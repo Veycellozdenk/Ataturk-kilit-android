@@ -707,6 +707,14 @@ object Cizici {
 }
 
 /** Sıradaki görsel ve sözü seçip duvar kâğıdı olarak uygular. */
+/** Ekranın gerçek boyu (sistem çubukları dahil): duvar kâğıdı tam bu boyda çizilmezse sistem büyütüp kırpar. */
+fun ekranBoyu(ctx: Context): Pair<Int, Int> {
+    val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager
+    val (a, b) = if (Build.VERSION.SDK_INT >= 30) wm.maximumWindowMetrics.bounds.let { it.width() to it.height() }
+        else android.util.DisplayMetrics().also { @Suppress("DEPRECATION") wm.defaultDisplay.getRealMetrics(it) }.let { it.widthPixels to it.heightPixels }
+    return minOf(a, b) to maxOf(a, b)
+}
+
 object Degistirici {
     fun uygula(ctx: Context, ilerlet: Boolean = true) {
         val st = Store(ctx)
@@ -715,8 +723,7 @@ object Degistirici {
             st.gIndex = st.sec(gl, { it.acik }, st.gorselRastgele, st.gIndex)
             st.sIndex = st.sec(sl, { it.acik && (!st.yalnizDogrulanmis || it.durum == "v") }, st.sozRastgele, st.sIndex)
         }
-        val dm = ctx.resources.displayMetrics
-        val w = minOf(dm.widthPixels, dm.heightPixels); val h = maxOf(dm.widthPixels, dm.heightPixels)
+        val (w, h) = ekranBoyu(ctx)
         // Sabit resimdeki saat ilerlemez: saat çizilmez (tarih çizilir). Canlı saat parallax modunda ve ekran koruyucuda.
         val bmp = Cizici.ciz(ctx, w, h, gl.getOrNull(st.gIndex), sl.getOrNull(st.sIndex), st, saatCiz = false)
         val wm = WallpaperManager.getInstance(ctx)
@@ -744,8 +751,7 @@ object Degistirici {
         if (!zorla && dk == sonKilitDk) return
         sonKilitDk = dk
         val st = Store(ctx); val gl = st.gorseller(); val sl = st.sozler()
-        val dm = ctx.resources.displayMetrics
-        val w = minOf(dm.widthPixels, dm.heightPixels); val h = maxOf(dm.widthPixels, dm.heightPixels)
+        val (w, h) = ekranBoyu(ctx)
         val bmp = Cizici.ciz(ctx, w, h, gl.getOrNull(st.gIndex), sl.getOrNull(st.sIndex), st, saatCiz = st.kilitSaati, ibre = true, kilit = true)
         runCatching { WallpaperManager.getInstance(ctx).setBitmap(bmp, null, true, WallpaperManager.FLAG_LOCK) }
         bmp.recycle()
@@ -1073,7 +1079,7 @@ class MainActivity : AppCompatActivity() {
         baslik("Atatürk Kilit"); altBaslik("Kilit ekranınız şu an böyle görünüyor · dokunun, tam ekran görün")
         // Telefon oranında çerçeve: görsel kırpılmadan, kilit ekranında göründüğü gibi
         val dm = resources.displayMetrics
-        val ow = px(230); val oh = (ow * maxOf(dm.heightPixels, dm.widthPixels) / minOf(dm.heightPixels, dm.widthPixels).toFloat()).toInt()
+        val (ew, eh) = ekranBoyu(this); val ow = px(230); val oh = (ow * eh / ew.toFloat()).toInt()
         val cerceve = FrameLayout(this).apply { background = sekil(Color.BLACK, 30, t.cerceve); setPadding(px(6), px(6), px(6), px(6))
             setOnClickListener { startActivity(Intent(this@MainActivity, MainActivity::class.java).putExtra("tamEkranTema", st.tema)) } }
         val ic = FrameLayout(this); yuvarlat(ic, 24)
@@ -1113,7 +1119,7 @@ class MainActivity : AppCompatActivity() {
         val iv = onizleme ?: return; val ust = onizlemeUst
         val g = st.gorseller(); val s = st.sozler()
         val dm = resources.displayMetrics
-        val bw = 540; val bh = (540f * maxOf(dm.heightPixels, dm.widthPixels) / minOf(dm.heightPixels, dm.widthPixels)).toInt()
+        val (ew, eh) = ekranBoyu(this); val bw = 540; val bh = (540f * eh / ew).toInt()
         arka.execute {
             val gg = g.getOrNull(st.gIndex); val ss = s.getOrNull(st.sIndex)
             if (ust == null) { val bmp = Cizici.ciz(this, bw, bh, gg, ss, st); runOnUiThread { iv.setImageBitmap(bmp) } }
