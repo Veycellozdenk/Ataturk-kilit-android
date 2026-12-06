@@ -89,6 +89,7 @@ class Store(private val ctx: Context) {
     /** APK ile gelen yeni görselleri (Atatürk fotoğrafları, saatli sahneler) kayıtlı listenin başına bir kez ekler. */
     private fun senkron() {
         // Saati üstte olan eski sahneler telefonun kilit saatiyle çakışır: bir kez kapatılır (elle açılabilir).
+        if (!p.getBoolean("kilitSaatiGoc", false)) p.edit().putBoolean("kilitSaati", true).putBoolean("kilitSaatiGoc", true).apply() // eski sürümde kapalı kalmış olabilir
         if (!p.getBoolean("ustSaatliKapali", false)) {
             p.getString("gorseller", null)?.let { s -> val a = JSONArray(s); for (i in 0 until a.length()) a.getJSONObject(i).let { o -> if (o.getString("id").startsWith("nyeni")) o.put("acik", false) }; p.edit().putString("gorseller", a.toString()).apply() }
             p.edit().putBoolean("ustSaatliKapali", true).apply()
@@ -939,7 +940,16 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         sm = getSystemService(SENSOR_SERVICE) as? SensorManager
         (sm?.getDefaultSensor(Sensor.TYPE_GRAVITY) ?: sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER))?.let { sm?.registerListener(dinleyici, it, SensorManager.SENSOR_DELAY_GAME) }
+        // Saat isteniyor ama canlı duvar kâğıdımız kurulu değilse kilit ekranında saat görünmez: her açılışta bir kez hatırlat.
+        val canli = runCatching { WallpaperManager.getInstance(this).wallpaperInfo?.packageName == packageName }.getOrDefault(false)
+        if (!canliSoruldu && !canli && st.saatStili != Store.SAAT_YOK && !intent.hasExtra("tamEkranTema") && !intent.hasExtra("secGorsel") && !intent.hasExtra("sayfa") && !intent.hasExtra("uiTema") && !intent.hasExtra("kilitSaati")) {
+            canliSoruldu = true
+            AlertDialog.Builder(this).setTitle("Kilit ekranında saat görünmüyor")
+                .setMessage("Saat ve takvim kartları ile dönen ibreler yalnızca canlı duvar kâğıdında çizilir. Şu an telefonda sabit resim var.\n\nKurulum ekranında \"Ana ekran ve kilit ekranı\" seçin.")
+                .setPositiveButton("Canlı saati kur") { _, _ -> parallaxKur() }.setNegativeButton("Sonra", null).show()
+        }
     }
+    private var canliSoruldu = false
     override fun onPause() { sm?.unregisterListener(dinleyici); super.onPause() }
     private var temaKutu: LinearLayout? = null
     private var sozKategori = "Tümü"
