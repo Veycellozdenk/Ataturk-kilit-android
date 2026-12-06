@@ -101,3 +101,89 @@ jobs:
           while IFS=$'\t' read -r dosya k; do [ -n "$dosya" ] && cp "s/$k/$dosya" app/src/main/assets/ataturk/; done < .github/foto_secim.tsv
           git config user.name github-actions; git config user.email github-actions@users.noreply.github.com
           git add -A app/src/main/assets/ataturk && git commit -m "Seçilmiş netleştirilmiş/renkli Atatürk fotoğrafları (renk2-$N)" && git push
+  onar:
+    if: contains(github.event.head_commit.message, '[onar]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Özgün fotoğraflar (renklendirme öncesi)
+        run: |
+          S=$(git log --format=%H -1 --grep='Seçilmiş netleştirilmiş')
+          mkdir -p /tmp/arsiv /tmp/orj
+          git archive $S^ app/src/main/assets/ataturk | tar -x -C /tmp/arsiv
+          cp /tmp/arsiv/app/src/main/assets/ataturk/*.jpg /tmp/orj/
+          mkdir -p /tmp/giris && pip3 install -q pillow
+          python3 -c "
+          import glob,os
+          from PIL import Image
+          for f in glob.glob('/tmp/orj/*.jpg'):
+              im=Image.open(f).convert('RGB'); k=1600/max(im.size)
+              if k<1: im=im.resize((round(im.width*k),round(im.height*k)),Image.LANCZOS)
+              im.save('/tmp/giris/'+os.path.basename(f).replace('.jpg','.png'))
+          "
+          ls /tmp/giris | wc -l
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.9' }
+      - name: Eski fotoğraf onarımı kurulumu
+        run: |
+          sudo apt-get install -y -q cmake > /dev/null
+          python -m venv /tmp/v39 && . /tmp/v39/bin/activate
+          pip install -q torch==1.13.1+cpu torchvision==0.14.1+cpu --extra-index-url https://download.pytorch.org/whl/cpu
+          git clone --depth 1 https://github.com/microsoft/Bringing-Old-Photos-Back-to-Life /tmp/B
+          cd /tmp/B
+          (cd Face_Enhancement/models/networks && git clone -q https://github.com/vacancy/Synchronized-BatchNorm-PyTorch && cp -rf Synchronized-BatchNorm-PyTorch/sync_batchnorm .)
+          (cd Global/detection_models && git clone -q https://github.com/vacancy/Synchronized-BatchNorm-PyTorch && cp -rf Synchronized-BatchNorm-PyTorch/sync_batchnorm .)
+          (cd Face_Detection && wget -q http://dlib.net/files/shape_predictor_68_face_landmarks.dat.bz2 && bzip2 -d shape_predictor_68_face_landmarks.dat.bz2)
+          (cd Face_Enhancement && wget -q https://github.com/microsoft/Bringing-Old-Photos-Back-to-Life/releases/download/v1.0/face_checkpoints.zip && unzip -q face_checkpoints.zip)
+          (cd Global && wget -q https://github.com/microsoft/Bringing-Old-Photos-Back-to-Life/releases/download/v1.0/global_checkpoints.zip && unzip -q global_checkpoints.zip)
+          grep -viE '^(torch|torchvision)' requirements.txt > /tmp/rb.txt
+          pip install -q -r /tmp/rb.txt "numpy<1.24" "scikit-image<0.20"
+      - name: Çizik, katlanma, leke ve gren onarımı
+        run: |
+          . /tmp/v39/bin/activate && cd /tmp/B
+          python run.py --input_folder /tmp/giris --output_folder /tmp/onarim --GPU -1 --with_scratch --HR || python run.py --input_folder /tmp/giris --output_folder /tmp/onarim --GPU -1 --with_scratch
+          ls /tmp/onarim/final_output | wc -l
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.10' }
+      - name: Netleştirme ve renklendirme kurulumu
+        run: |
+          pip install torch==2.2.0 torchvision==0.17.0 --index-url https://download.pytorch.org/whl/cpu
+          pip install "numpy<2" opencv-python-headless pillow basicsr realesrgan huggingface_hub timm
+          B=$(python -c "import os,importlib.util as u;print(os.path.dirname(u.find_spec('basicsr').origin))")
+          sed -i 's/torchvision.transforms.functional_tensor/torchvision.transforms.functional/' $B/data/degradations.py
+          git clone --depth 1 https://github.com/piddnad/DDColor /tmp/DDColor
+          grep -viE '^(torch|torchvision|numpy|opencv)' /tmp/DDColor/requirements.txt > /tmp/r.txt || true
+          pip install -r /tmp/r.txt "numpy<2"
+          mkdir -p /tmp/w && wget -q -O /tmp/w/RealESRGAN_x2plus.pth https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.1/RealESRGAN_x2plus.pth
+      - name: Netleştir ve renklendir
+        run: python .github/onar.py
+      - name: Paketle
+        run: |
+          cd out && zip -qr ../onarilmis.zip ataturk && cd onizleme && zip -qr ../../onizleme.zip .
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: onar-${{ github.run_number }}
+          name: Onarılmış fotoğraflar ${{ github.run_number }}
+          prerelease: true
+          files: |
+            onarilmis.zip
+            onizleme.zip
+  onar-uygula:
+    if: contains(github.event.head_commit.message, '[onar-uygula ')
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Onarılmış fotoğrafları assets'e koy
+        env:
+          MSG: ${{ github.event.head_commit.message }}
+        run: |
+          N=$(echo "$MSG" | sed -n 's/.*\[onar-uygula \([0-9]*\)\].*/\1/p')
+          wget -q -O o.zip https://github.com/${{ github.repository }}/releases/download/onar-$N/onarilmis.zip
+          unzip -qo o.zip -d o
+          cp o/ataturk/*.jpg app/src/main/assets/ataturk/
+          git config user.name github-actions; git config user.email github-actions@users.noreply.github.com
+          git add -A app/src/main/assets/ataturk && git commit -m "Onarılmış (çizik/katlanma/gren) netleştirilmiş Atatürk fotoğrafları (onar-$N)" && git push
