@@ -1,0 +1,56 @@
+name: foto
+on:
+  push:
+    branches: [main]
+jobs:
+  renk:
+    if: contains(github.event.head_commit.message, '[foto]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.10' }
+      - name: Kurulum
+        run: |
+          pip install torch==2.2.0 torchvision==0.17.0 --index-url https://download.pytorch.org/whl/cpu
+          pip install "numpy<2" opencv-python-headless pillow basicsr realesrgan huggingface_hub timm
+          B=$(python -c "import os,importlib.util as u;print(os.path.dirname(u.find_spec('basicsr').origin))")
+          sed -i 's/torchvision.transforms.functional_tensor/torchvision.transforms.functional/' $B/data/degradations.py
+          git clone --depth 1 https://github.com/piddnad/DDColor /tmp/DDColor
+          grep -viE '^(torch|torchvision|numpy|opencv)' /tmp/DDColor/requirements.txt > /tmp/r.txt || true
+          pip install -r /tmp/r.txt "numpy<2"
+          mkdir -p /tmp/w
+          wget -q -O /tmp/w/RealESRGAN_x4plus.pth https://github.com/xinntao/Real-ESRGAN/releases/download/v0.1.0/RealESRGAN_x4plus.pth
+          wget -q -O /tmp/w/RealESRGAN_x2plus.pth https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.1/RealESRGAN_x2plus.pth
+      - name: Netleştir ve renklendir
+        run: python .github/foto_isle.py
+      - name: Paketle
+        run: |
+          cd out && zip -qr ../renkli-ataturk.zip ataturk rapor.tsv && cd onizleme && zip -qr ../../onizleme.zip .
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: foto-${{ github.run_number }}
+          name: Renkli fotoğraflar ${{ github.run_number }}
+          prerelease: true
+          files: |
+            renkli-ataturk.zip
+            onizleme.zip
+            out/rapor.tsv
+  uygula:
+    if: contains(github.event.head_commit.message, '[foto-uygula ')
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Seçilen sürümü assets'e koy
+        env:
+          MSG: ${{ github.event.head_commit.message }}
+        run: |
+          N=$(echo "$MSG" | sed -n 's/.*\[foto-uygula \([0-9]*\)\].*/\1/p')
+          wget -q -O z.zip https://github.com/${{ github.repository }}/releases/download/foto-$N/renkli-ataturk.zip
+          unzip -qo z.zip -d z
+          for f in z/ataturk/*.jpg; do cp "$f" app/src/main/assets/ataturk/; done
+          git config user.name github-actions; git config user.email github-actions@users.noreply.github.com
+          git add -A app/src/main/assets/ataturk && git commit -m "Renkli ve netleştirilmiş Atatürk fotoğrafları (foto-$N)" && git push
