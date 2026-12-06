@@ -115,6 +115,8 @@ class Store(private val ctx: Context) {
     var sahneSaati: Boolean get() = p.getBoolean("sahneSaati", true); set(v) = p.edit().putBoolean("sahneSaati", v).apply()
     /** Kilit ekranında telefonun kendi saati zaten var: uygulama saati orada varsayılan olarak gizli (üst üste binmesin). */
     var kilitSaati: Boolean get() = p.getBoolean("kilitSaati", true); set(v) = p.edit().putBoolean("kilitSaati", v).apply()
+    /** Telefonun kendi kilit saati nerede: 0 ortada büyük, 1 üstte küçük, 2 üst yarıda çok büyük. */
+    var telSaat: Int get() = p.getInt("telSaat", 0); set(v) = p.edit().putInt("telSaat", v).apply()
     var saatBoyut: Int get() = p.getInt("saatBoyut", 2); set(v) = p.edit().putInt("saatBoyut", v).apply()
     var fotoTamEkran: Boolean get() = p.getBoolean("fotoTam", true); set(v) = p.edit().putBoolean("fotoTam", v).apply()
     var uygulandi: Boolean get() = p.getBoolean("uygulandi", false); set(v) = p.edit().putBoolean("uygulandi", v).apply()
@@ -237,8 +239,9 @@ object Cizici {
             val uri = g!!.uri!!
             if (st.fotoTamEkran) {
                 // Kilit ekranında telefonun büyük saati ortada durur: kartlar üst bölgeye, yüz ortaya, söz alta.
-                if (katman != 2) fotoTam(ctx, c, w, h, uri, if (kilit) 1 else y[0])
-                if (katman != 1) fotoTamUst(c, w, h, s, st, tema, if (saatCiz) saatStili else Store.SAAT_YOK, y[0] == 1 || kilit, foto)
+                val kilitUst = kilit && st.telSaat == 0 // telefon saati ortadaysa kartlar üstte, değilse altta
+                if (katman != 2) fotoTam(ctx, c, w, h, uri, if (kilitUst) 1 else if (kilit) 0 else y[0])
+                if (katman != 1) fotoTamUst(c, w, h, s, st, tema, if (saatCiz) saatStili else Store.SAAT_YOK, if (kilit) kilitUst else y[0] == 1, foto)
                 return bmp
             }
             val ters = y[0] == 3
@@ -861,6 +864,7 @@ class MainActivity : AppCompatActivity() {
         if (intent.hasExtra("secGorsel")) st.gIndex = intent.getIntExtra("secGorsel", 0)
         if (intent.hasExtra("saatStili")) st.saatStili = intent.getIntExtra("saatStili", Store.SAAT_DIJITAL)
         if (intent.hasExtra("kilitSaati")) st.kilitSaati = intent.getBooleanExtra("kilitSaati", false)
+        if (intent.hasExtra("telSaat")) st.telSaat = intent.getIntExtra("telSaat", 0)
         if (intent.getBooleanExtra("uygula", false)) { st.hedef = Store.HEDEF_IKISI
             Thread { runCatching { Degistirici.uygula(this, false) }; runOnUiThread { finish() } }.start(); return }
         if (intent.hasExtra("tamEkranTema")) { tamEkran(intent.getIntExtra("tamEkranTema", 0)); return }
@@ -1136,6 +1140,8 @@ class MainActivity : AppCompatActivity() {
         satir(g2, "🕰️", "Saat stili", deger(SAAT_AD[st.saatStili.coerceIn(0, 4)])) { secDialog("Saat stili", SAAT_AD, st.saatStili) { st.saatStili = it; yenile(); yeniden() } }
         val boyAd = listOf("Küçük", "Orta", "Büyük")
         satir(g2, "🔠", "Saat/takvim boyutu", deger(boyAd[st.saatBoyut.coerceIn(0, 2)])) { secDialog("Saat/takvim boyutu", boyAd, st.saatBoyut) { st.saatBoyut = it; yenile(); yeniden() } }
+        val telAd = listOf("Ortada büyük", "Üstte küçük", "Üst yarıda çok büyük")
+        satir(g2, "📱", "Telefonun kilit saati", deger(telAd[st.telSaat.coerceIn(0, 2)])) { secDialog("Telefonun kilit saati (Xiaomi: Kilit ekranı > Saat)", telAd, st.telSaat) { st.telSaat = it; yenile(); yeniden() } }
         satir(g2, "⏰", "Sahnedeki saate canlı ibre ve tarih", anahtar(st.sahneSaati) { st.sahneSaati = it; yeniden() })
         satir(g2, "🔒", "Kilit ekranında uygulama saati", anahtar(st.kilitSaati) { st.kilitSaati = it; yeniden() })
         satir(g2, "🖼️", "Atatürk fotoğrafları tam ekran", anahtar(st.fotoTamEkran) { st.fotoTamEkran = it; yeniden() })
