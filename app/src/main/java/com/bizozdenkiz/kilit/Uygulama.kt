@@ -248,7 +248,7 @@ object Cizici {
             if (st.fotoTamEkran) {
                 // Kilit ekranında telefonun büyük saati ortada durur: kartlar üst bölgeye, yüz ortaya, söz alta.
                 // Kilit ekranı önizlemeyle birebir aynı: kullanıcının yerleşim ayarı her yerde geçerli.
-                if (katman != 2) fotoTam(ctx, c, w, h, uri, y[0])
+                if (katman != 2) fotoTam(ctx, c, w, h, uri, st, if (saatCiz) saatStili else Store.SAAT_YOK, y[0] == 1)
                 if (katman != 1) fotoTamUst(c, w, h, s, st, tema, if (saatCiz) saatStili else Store.SAAT_YOK, y[0] == 1, foto)
                 return bmp
             }
@@ -322,60 +322,98 @@ object Cizici {
 
     /** Bellek sınırlı önbellek (yüksek çözünürlüklü fotoğraflar büyük yer kaplar). */
     private val onbellek = object : android.util.LruCache<String, Bitmap>(40 * 1024 * 1024) { override fun sizeOf(k: String, v: Bitmap) = v.byteCount }
-    private val yuzler = HashMap<String, PointF?>()
+    private val yuzler = HashMap<String, RectF?>()
 
-    /** Fotoğraftaki yüzü bulur (Android FaceDetector). Değer görsele oranla (0-1); bulunamazsa null. */
-    private fun yuz(b: Bitmap, anahtar: String): PointF? {
+    /** Fotoğraftaki yüzleri bulur (Android FaceDetector). Dönüş: bütün yüzleri (saç ve çene dahil) içine alan kutu, görsele oranla (0-1); bulunamazsa null. */
+    private fun yuz(b: Bitmap, anahtar: String): RectF? {
         synchronized(yuzler) { if (yuzler.containsKey(anahtar)) return yuzler[anahtar] }
         val sonuc = runCatching {
-            val s = minOf(1f, 480f / maxOf(b.width, b.height))
+            val s = minOf(1f, 640f / maxOf(b.width, b.height))
             var ww = (b.width * s).toInt(); if (ww % 2 == 1) ww--
             val hh = (b.height * s).toInt()
             val k = Bitmap.createBitmap(ww, hh, Bitmap.Config.RGB_565)
             Canvas(k).drawBitmap(b, null, Rect(0, 0, ww, hh), Paint(Paint.FILTER_BITMAP_FLAG))
-            val dizi = arrayOfNulls<android.media.FaceDetector.Face>(3)
-            val n = android.media.FaceDetector(ww, hh, 3).findFaces(k, dizi)
+            val dizi = arrayOfNulls<android.media.FaceDetector.Face>(5)
+            val n = android.media.FaceDetector(ww, hh, 5).findFaces(k, dizi)
             k.recycle()
             if (n <= 0) null else {
-                val f = dizi.filterNotNull().maxByOrNull { it.eyesDistance() }!!
-                val p = PointF(); f.getMidPoint(p)
-                PointF(p.x / ww, (p.y + f.eyesDistance() * .4f) / hh)
+                val fl = dizi.filterNotNull()
+                val enb = fl.maxOf { it.eyesDistance() }
+                var r: RectF? = null
+                for (f in fl) {
+                    val e = f.eyesDistance()
+                    if (e < enb * .45f) continue // arkadaki küçük yüzler
+                    val p = PointF(); f.getMidPoint(p)
+                    val kutu = RectF((p.x - e * 1.3f) / ww, (p.y - e * 1.7f) / hh, (p.x + e * 1.3f) / ww, (p.y + e * 2.1f) / hh)
+                    if (r == null) r = kutu else r.union(kutu)
+                }
+                r
             }
         }.getOrNull()
         synchronized(yuzler) { yuzler[anahtar] = sonuc }
         return sonuc
     }
 
-    /** Tam ekran Atatürk fotoğrafı: yüz bulunur, yüz ekranın üst-orta kısmına gelecek şekilde ekranı doldurur. */
-    private fun fotoTam(ctx: Context, c: Canvas, w: Int, h: Int, uri: String, saatKonum: Int) {
+    /** Saat/takvim kartlarının üst ve alt sınırı (piksel). */
+    private fun kartBandi(h: Int, st: Store, ust: Boolean): FloatArray {
+        val e = listOf(0f, .5f, 1f)[st.saatBoyut.coerceIn(0, 2)] // Küçük / Orta / Büyük
+        return if (ust) floatArrayOf(h * .115f, h * (.23f + .07f * e)) else floatArrayOf(h * (.6f - .08f * e), h * (.72f + .04f * e))
+    }
+
+    /** Yüzün sığacağı boş bant: üstte telefonun saat/tarih/hava sütunu (~.34h), altta kartlar ya da söz. */
+    private fun yuzBandi(h: Int, st: Store, stil: Int, ust: Boolean): FloatArray {
+        if (stil == Store.SAAT_YOK) return floatArrayOf(h * .35f, h * .6f)
+        val k = kartBandi(h, st, ust)
+        return if (ust) floatArrayOf(maxOf(h * .35f, k[1] + h * .01f), h * .6f) else floatArrayOf(h * .35f, k[0] - h * .015f)
+    }
+
+    /** Tam ekran Atatürk fotoğrafı: yüz, telefon saati ile kartlar arasındaki boş banda gelir; sığmazsa fotoğraf küçülür, kenarlar fotoğrafın bulanık hâliyle dolar. */
+    private fun fotoTam(ctx: Context, c: Canvas, w: Int, h: Int, uri: String, st: Store, stil: Int, ust: Boolean) {
         val b = yukle(ctx, uri, w, h) ?: run { c.drawColor(0xFF1A1410.toInt()); return }
-        val f = yuz(b, uri) ?: PointF(.5f, .3f)
-        val olcek = max(w / b.width.toFloat(), h / b.height.toFloat())
+        val bant = yuzBandi(h, st, stil, ust)
+        val hedefY = (bant[0] + bant[1]) / 2f
+        val f = yuz(b, uri)
+        var olcek = max(w / b.width.toFloat(), h / b.height.toFloat())
+        var ox: Float; var oy: Float
+        if (f != null) {
+            val yh = f.height() * b.height * olcek
+            val sig = (bant[1] - bant[0]) * .96f
+            if (yh > sig) olcek *= sig / yh
+            val dw = b.width * olcek; val dh = b.height * olcek
+            ox = if (dw >= w) (w * .5f - f.centerX() * dw).coerceIn(w - dw, 0f) else (w - dw) / 2f
+            oy = hedefY - f.centerY() * dh
+        } else {
+            val dw = b.width * olcek; val dh = b.height * olcek
+            ox = (w - dw) / 2f
+            oy = (hedefY - .3f * dh).coerceIn(h - dh, 0f)
+        }
         val dw = b.width * olcek; val dh = b.height * olcek
-        // Yüz üstte kalır: kilit ekranında telefonun büyük saati genelde ekranın ortasına gelir, yüzü kapatmasın.
-        val hedefY = if (saatKonum == 1) .48f else .22f
-        val ox = (w * .5f - f.x * dw).coerceIn(w - dw, 0f)
-        val oy = (h * hedefY - f.y * dh).coerceIn(h - dh, 0f)
+        if (ox > .5f || oy > .5f || ox + dw < w - .5f || oy + dh < h - .5f) {
+            // Boş kalan kenarlar: aynı fotoğrafın bulanık, koyulaştırılmış hâli
+            val kucuk = Bitmap.createScaledBitmap(b, maxOf(1, b.width / 28), maxOf(1, b.height / 28), true)
+            val ko = max(w / kucuk.width.toFloat(), h / kucuk.height.toFloat())
+            val kw = kucuk.width * ko; val kh = kucuk.height * ko
+            c.drawBitmap(kucuk, null, RectF((w - kw) / 2f, (h - kh) / 2f, (w + kw) / 2f, (h + kh) / 2f), Paint(Paint.FILTER_BITMAP_FLAG))
+            c.drawColor(0x8C000000.toInt())
+            val r = RectF(ox, oy, ox + dw, oy + dh)
+            c.drawRect(r, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x66000000; maskFilter = BlurMaskFilter(birim(w, h) * .03f, BlurMaskFilter.Blur.OUTER) })
+        }
         c.drawBitmap(b, null, RectF(ox, oy, ox + dw, oy + dh), Paint(Paint.FILTER_BITMAP_FLAG))
         c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), Paint().apply { shader = LinearGradient(0f, 0f, 0f, h.toFloat(),
-            intArrayOf(0x66000000, 0x00000000, 0x00000000, 0xA6000000.toInt(), 0xE6000000.toInt()), floatArrayOf(0f, .2f, .48f, .68f, 1f), Shader.TileMode.CLAMP) })
+            intArrayOf(0x66000000, 0x00000000, 0x00000000, 0xA6000000.toInt(), 0xE6000000.toInt()), floatArrayOf(0f, .2f, .5f, .7f, 1f), Shader.TileMode.CLAMP) })
     }
 
     /** Tam ekran fotoğrafta saat/takvim ve söz: varsayılan alt bölümde, saat "Üst" seçilirse saat üstte. */
     private fun fotoTamUst(c: Canvas, w: Int, h: Int, s: Soz?, st: Store, tema: Int, stil: Int, ust: Boolean, foto: Ataturk.Foto) {
         val u = birim(w, h); val cal = Calendar.getInstance(Locale("tr"))
-        val e = listOf(0f, .5f, 1f)[st.saatBoyut.coerceIn(0, 2)] // Küçük / Orta / Büyük
-        // Üstte: telefonun tarih satırının altından başlar, büyük kilit saatine (≈ .3h) inmez.
-        val bt = if (ust) h * .115f else h * (.6f - .08f * e)
-        val bb = if (ust) h * (.23f + .07f * e) else h * (.72f + .04f * e)
+        val k = kartBandi(h, st, ust); val bt = k[0]; val bb = k[1]
         val kp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x88FFFFFF.toInt(); textSize = u * .024f; textAlign = Paint.Align.CENTER }
-        c.drawText("Atatürk" + (if (foto.yil.isNotBlank()) ", ${foto.yil}" else "") + " · Wikimedia Commons", w / 2f, if (ust) bb + u * .04f else bt - u * .025f, kp)
-        // Saat kapalıysa (kilit ekranı: telefonun kendi saati ve tarihi görünür) ortayı boş bırak, yalnızca söz en altta.
-        if (stil == Store.SAAT_YOK) { if (s != null) sozBlok(c, w, u, s, st, tema, h * .62f, h * .855f); return }
+        val kunye = "Atatürk" + (if (foto.yil.isNotBlank()) ", ${foto.yil}" else "") + " · Wikimedia Commons"
+        if (stil == Store.SAAT_YOK) { c.drawText(kunye, w / 2f, h * .605f, kp); if (s != null) sozBlok(c, w, u, s, st, tema, h * .62f, h * .855f); return }
+        c.drawText(kunye, w / 2f, if (ust) bb + u * .04f else bt - u * .02f, kp)
         saatBandi(c, w, u, bt, bb, tema, stil, cal)
         if (s != null) sozBlok(c, w, u, s, st, tema, if (ust) maxOf(h * .62f, bb + u * .09f) else bb + u * .05f, h * .855f)
     }
-
 
     /** Görseli ekran boyutuna yakın örnekleme ile açar; hazır görseller APK içindeki assets klasöründen gelir. */
     fun yukle(ctx: Context, u: String, w: Int, h: Int): Bitmap? {
@@ -580,7 +618,9 @@ object Cizici {
         val b = yukle(ctx, "asset:ataturk/" + f.dosya, hedef.width().toInt().coerceAtLeast(1), hedef.height().toInt().coerceAtLeast(1)) ?: return
         val oran = maxOf(hedef.width() / b.width, hedef.height() / b.height)
         val sw = hedef.width() / oran; val sh = hedef.height() / oran
-        val sx = (b.width - sw) / 2f; val sy = ((b.height - sh) * .25f).coerceAtLeast(0f)
+        val yz = yuz(b, "asset:ataturk/" + f.dosya)
+        val sx = if (yz != null) (yz.centerX() * b.width - sw / 2f).coerceIn(0f, maxOf(0f, b.width - sw)) else (b.width - sw) / 2f
+        val sy = if (yz != null) (yz.centerY() * b.height - sh * .45f).coerceIn(0f, maxOf(0f, b.height - sh)) else ((b.height - sh) * .25f).coerceAtLeast(0f)
         c.drawBitmap(b, Rect(sx.toInt(), sy.toInt(), (sx + sw).toInt(), (sy + sh).toInt()), hedef, Paint(Paint.FILTER_BITMAP_FLAG))
         val g = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = hedef.width() * .03f; color = 0x55000000 }
         c.drawRect(hedef, g)
@@ -1040,7 +1080,7 @@ class MainActivity : AppCompatActivity() {
     // ---------- Görseller ----------
     private fun gorselSayfa() {
         val l = st.gorseller()
-        baslik("Görseller"); altBaslik("${l.size} görsel · ${l.count { it.acik }} seçili · dokun: seç/kaldır · basılı tut: seçenekler")
+        baslik("Görseller"); altBaslik("${l.size} görsel · ${l.count { it.acik }} seçili · dokun: seç/kaldır · basılı tut: sil ve seçenekler")
         val izgara = GridLayout(this).apply { columnCount = 3 }
         val en = (resources.displayMetrics.widthPixels - px(36) - px(18)) / 3
         fun lp() = GridLayout.LayoutParams().apply { width = en; height = en * 16 / 9; setMargins(px(3), px(3), px(3), px(3)) }
@@ -1072,11 +1112,11 @@ class MainActivity : AppCompatActivity() {
         f.setOnClickListener { val x = st.gorseller(); x[i].acik = !x[i].acik; st.kaydetGorseller(x); durum(x[i].acik) }
         f.setOnLongClickListener {
             val benim = g.uri != null && !g.uri.startsWith("asset:")
-            val ops = if (benim) arrayOf("Kilit önizlemesinde göster", "Saat ve söz yerleşimi", "Sil") else arrayOf("Kilit önizlemesinde göster", "Saat ve söz yerleşimi")
+            val ops = if (benim) arrayOf("Kilit önizlemesinde göster", "Saat ve söz yerleşimi", "Sil") else arrayOf("Kilit önizlemesinde göster", "Saat ve söz yerleşimi", "Sil (hazır görsel)")
             AlertDialog.Builder(this).setTitle(g.ad).setItems(ops) { _, w ->
                 if (w == 0) { st.gIndex = i; sayfa = 0; kur() }
                 else if (w == 1) yerlesimDialog(g)
-                else { val x = st.gorseller(); x.removeAt(i); st.kaydetGorseller(x); st.gIndex = -1; yenile() } }.show(); true }
+                else AlertDialog.Builder(this).setTitle("Görsel silinsin mi?").setMessage(g.ad + if (benim) "" else "\n\nHazır görseller silinince listeye geri gelmez.").setPositiveButton("Sil") { _, _ -> val x = st.gorseller(); x.removeAt(i); st.kaydetGorseller(x); st.gIndex = -1; yenile() }.setNegativeButton("Vazgeç", null).show() }.show(); true }
         return f
     }
 
@@ -1087,7 +1127,7 @@ class MainActivity : AppCompatActivity() {
         val kategoriler = listOf("Tümü") + l.map { kat(it) }.distinct()
         if (sozKategori !in kategoriler) sozKategori = "Tümü"
         val gorunen = l.indices.filter { sozKategori == "Tümü" || kat(l[it]) == sozKategori }
-        baslik("Sözler"); altBaslik("${l.size} söz · ${l.count { it.acik }} seçili · ${l.count { it.durum == "v" }} doğrulanmış kaynaklı")
+        baslik("Sözler"); altBaslik("${l.size} söz · ${l.count { it.acik }} seçili · ${l.count { it.durum == "v" }} doğrulanmış kaynaklı · basılı tut: sil")
         val cipler = LinearLayout(this)
         kategoriler.forEach { k ->
             val sec = k == sozKategori
@@ -1123,10 +1163,10 @@ class MainActivity : AppCompatActivity() {
         k.addView(m, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = px(12) })
         k.setOnClickListener { val x = st.sozler(); x[i].acik = !x[i].acik; st.kaydetSozler(x); durum(x[i].acik) }
         k.setOnLongClickListener {
-            val ops = if (s.durum == "u") arrayOf("Kilit önizlemesinde göster", "Sil") else arrayOf("Kilit önizlemesinde göster")
+            val ops = arrayOf("Kilit önizlemesinde göster", "Sil")
             AlertDialog.Builder(this).setItems(ops) { _, w ->
                 if (w == 0) { st.sIndex = i; sayfa = 0; kur() }
-                else { val x = st.sozler(); x.removeAt(i); st.kaydetSozler(x); st.sIndex = -1; yenile() } }.show(); true }
+                else AlertDialog.Builder(this).setTitle("Söz silinsin mi?").setMessage("“" + s.metin.take(120) + "”").setPositiveButton("Sil") { _, _ -> val x = st.sozler(); x.removeAt(i); st.kaydetSozler(x); st.sIndex = -1; yenile() }.setNegativeButton("Vazgeç", null).show() }.show(); true }
         return k
     }
 
