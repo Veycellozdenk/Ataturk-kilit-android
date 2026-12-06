@@ -728,9 +728,26 @@ object Degistirici {
         var son = bayrak
         // Canlı duvar kâğıdımız açıksa hem ana hem kilit ekranını o çizer (ibreler döner). Kilide sabit resim basılmaz; daha önce basılmış/telefonun koyduğu ayrı kilit resmi kaldırılır,
         // yoksa kilit ekranında ibresiz sabit resim kalır (HyperOS'ta görülen hata).
-        if (bizimCanli) { son = 0; if (kilitAyri) runCatching { wm.clear(WallpaperManager.FLAG_LOCK) } }
+        if (bizimCanli) { son = 0; if (kilitResimli(ctx)) { st.uygulandi = true; bmp.recycle(); kilideBas(ctx, true); return } else if (kilitAyri) runCatching { wm.clear(WallpaperManager.FLAG_LOCK) } }
         st.uygulandi = true
         if (son != 0) wm.setBitmap(bmp, null, true, son)
+        bmp.recycle()
+    }
+
+    /** HyperOS/MIUI kilit ekranı başka uygulamaların canlı duvar kâğıdını göstermez (varsayılan resme döner); orada kilide dakikada bir yenilenen resim basılır. */
+    val xiaomi: Boolean get() = Build.MANUFACTURER.equals("Xiaomi", true) || Build.BRAND.lowercase() in setOf("xiaomi", "redmi", "poco")
+    fun kilitResimli(ctx: Context): Boolean = ctx.getSharedPreferences("kilit", Context.MODE_PRIVATE).getBoolean("kilitResmi", xiaomi)
+    @Volatile private var sonKilitDk = -1L
+    /** Kilit ekranına o anki saatle (kartlar, sahne ibreleri) resim basar; aynı dakika içinde tekrar basmaz. */
+    @Synchronized fun kilideBas(ctx: Context, zorla: Boolean = false) {
+        val dk = System.currentTimeMillis() / 60_000L
+        if (!zorla && dk == sonKilitDk) return
+        sonKilitDk = dk
+        val st = Store(ctx); val gl = st.gorseller(); val sl = st.sozler()
+        val dm = ctx.resources.displayMetrics
+        val w = minOf(dm.widthPixels, dm.heightPixels); val h = maxOf(dm.widthPixels, dm.heightPixels)
+        val bmp = Cizici.ciz(ctx, w, h, gl.getOrNull(st.gIndex), sl.getOrNull(st.sIndex), st, saatCiz = st.kilitSaati, ibre = true, kilit = true)
+        runCatching { WallpaperManager.getInstance(ctx).setBitmap(bmp, null, true, WallpaperManager.FLAG_LOCK) }
         bmp.recycle()
     }
 
@@ -801,7 +818,10 @@ class ParallaxDuvar : WallpaperService() {
         private val gecikmeli = Runnable { hazirla() }
         private fun yakinda() { h.removeCallbacks(gecikmeli); h.postDelayed(gecikmeli, 300) }
         /** Ayar değişince (saat stili, görsel, yerleşim) hemen yeniden çizilir. */
-        private val ayarDinle = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> yakinda() }
+        private val kilitYenile = Runnable { kilitBas(true) }
+        private fun kilitBas(zorla: Boolean = false) { runCatching { is_.execute { runCatching { Degistirici.kilideBas(this@ParallaxDuvar, zorla) } } } }
+        private fun kilitModuAcik() = !isPreview && Degistirici.kilitResimli(this@ParallaxDuvar)
+        private val ayarDinle = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> yakinda(); if (kilitModuAcik()) { h.removeCallbacks(kilitYenile); h.postDelayed(kilitYenile, 1500) } }
         /** Kilit açılınca/ekran açılınca: kilit ekranında saat gizli, ana ekranda görünür. */
         private var kilitModu = false
         private val alici = object : BroadcastReceiver() {
@@ -813,6 +833,11 @@ class ParallaxDuvar : WallpaperService() {
                 }
                 // Ekran kapanırken kilit görünümü hemen hazırlanır; açılışta telefon saatiyle çakışmaz.
                 if (i?.action == Intent.ACTION_SCREEN_OFF) { h.removeCallbacks(gecikmeli); hazirla() } else yakinda()
+                // Xiaomi: kilit ekranı resmi ekran kapanınca/açılınca ve kilit açıkken her dakika başında güncel saatle yeniden basılır.
+                if (kilitModuAcik()) {
+                    h.removeCallbacks(kilitDakika)
+                    if (i?.action != Intent.ACTION_USER_PRESENT) { kilitBas(); if (i?.action == Intent.ACTION_SCREEN_ON) h.postDelayed(kilitDakika, 60_000L - System.currentTimeMillis() % 60_000L + 300) }
+                }
             }
         }
 
@@ -822,9 +847,16 @@ class ParallaxDuvar : WallpaperService() {
             val f = IntentFilter().apply { addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_USER_PRESENT) }
             runCatching { if (Build.VERSION.SDK_INT >= 33) registerReceiver(alici, f, Context.RECEIVER_NOT_EXPORTED) else registerReceiver(alici, f) }
             // Kilit ekranında ayrı bir sabit resim varsa kaldırılır: kilit ekranını da bu canlı duvar kâğıdı (dönen ibreler) çizer.
-            if (!isPreview) runCatching { val wm = WallpaperManager.getInstance(this@ParallaxDuvar); if (wm.getWallpaperId(WallpaperManager.FLAG_LOCK) >= 0) wm.clear(WallpaperManager.FLAG_LOCK) }
+            if (kilitModuAcik()) kilitBas(true)
+            else if (!isPreview) runCatching { val wm = WallpaperManager.getInstance(this@ParallaxDuvar); if (wm.getWallpaperId(WallpaperManager.FLAG_LOCK) >= 0) wm.clear(WallpaperManager.FLAG_LOCK) }
         }
         private val dakika = object : Runnable { override fun run() { hazirla(); h.postDelayed(this, 60_000L - System.currentTimeMillis() % 60_000L) } }
+        /** Kilit ekranı açıkken (Xiaomi kilit resmi) saat her dakika başında yenilenir. */
+        private val kilitDakika = object : Runnable { override fun run() {
+            val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+            val pm = getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+            if (km?.isKeyguardLocked == true && pm?.isInteractive == true) { kilitBas(); h.postDelayed(this, 60_000L - System.currentTimeMillis() % 60_000L + 300) }
+        } }
 
         override fun onSurfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
             super.onSurfaceChanged(holder, format, width, height); w = width; hg = height; hazirla()
@@ -839,7 +871,7 @@ class ParallaxDuvar : WallpaperService() {
             } else { sm?.unregisterListener(this); h.removeCallbacks(dakika) }
         }
         override fun onDestroy() {
-            sm?.unregisterListener(this); h.removeCallbacks(dakika); h.removeCallbacks(gecikmeli); is_.shutdown()
+            sm?.unregisterListener(this); h.removeCallbacks(dakika); h.removeCallbacks(gecikmeli); h.removeCallbacks(kilitDakika); h.removeCallbacks(kilitYenile); is_.shutdown()
             getSharedPreferences("kilit", Context.MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(ayarDinle)
             runCatching { unregisterReceiver(alici) }
             super.onDestroy()
@@ -981,6 +1013,7 @@ class MainActivity : AppCompatActivity() {
         if (intent.getBooleanExtra("degistir", false)) Thread { runCatching { Degistirici.uygula(applicationContext, false) } }.start() // test: saatlik değişim
         if (intent.hasExtra("saatStili")) st.saatStili = intent.getIntExtra("saatStili", Store.SAAT_DIJITAL)
         if (intent.hasExtra("kilitSaati")) st.kilitSaati = intent.getBooleanExtra("kilitSaati", false)
+        if (intent.hasExtra("kilitResmi")) getSharedPreferences("kilit", MODE_PRIVATE).edit().putBoolean("kilitResmi", intent.getBooleanExtra("kilitResmi", false)).commit()
         if (intent.hasExtra("telSaat")) st.telSaat = intent.getIntExtra("telSaat", 0)
         if (intent.hasExtra("saatBoyut")) st.saatBoyut = intent.getIntExtra("saatBoyut", 2)
         if (intent.getBooleanExtra("uygula", false)) { st.hedef = Store.HEDEF_IKISI
@@ -1112,7 +1145,12 @@ class MainActivity : AppCompatActivity() {
             if (ok && saatIstendi && !canli) AlertDialog.Builder(this).setTitle("Saat için canlı duvar kâğıdı gerekli")
                 .setMessage("Resim uygulandı, ancak sabit resim dakikada bir yenilenemediği için üzerine saat ve ibre çizilmez.\n\nKilit ekranında ve ana ekranda çalışan saat (dijital, analog, sahne ibreleri) için canlı duvar kâğıdını kurun.")
                 .setPositiveButton("Canlı saati kur") { _, _ -> parallaxKur() }.setNegativeButton("Sonra", null).show()
-            else Toast.makeText(this, if (ok) "Duvar kâğıdı uygulandı" else "Uygulanamadı", Toast.LENGTH_SHORT).show()
+            else if (ok && Degistirici.xiaomi && !getSharedPreferences("kilit", MODE_PRIVATE).getBoolean("glanceUyari", false)) {
+                getSharedPreferences("kilit", MODE_PRIVATE).edit().putBoolean("glanceUyari", true).apply()
+                AlertDialog.Builder(this).setTitle("Duvar kâğıdı uygulandı")
+                    .setMessage("Xiaomi telefonlarda kilit ekranında haber/fotoğraf döngüsü (Glance veya \"Kilit ekranı duvar kâğıdı döngüsü\") açıksa bu resmin yerine kendi resimlerini gösterir. Kilit ekranında görünmüyorsa Ayarlar > Kilit ekranı bölümünden bu döngüyü kapatın.")
+                    .setPositiveButton("Tamam", null).show()
+            } else Toast.makeText(this, if (ok) "Duvar kâğıdı uygulandı" else "Uygulanamadı", Toast.LENGTH_SHORT).show()
         }
     }
     private fun hizli(i: Int) { when (i) { 0 -> gorselSec.launch(arrayOf("image/*")); 1 -> sozEkle(); 2 -> runCatching { startActivity(Intent(Settings.ACTION_DREAM_SETTINGS)) }; else -> sonraki() } }
@@ -1121,6 +1159,14 @@ class MainActivity : AppCompatActivity() {
     private fun gorselSayfa() {
         val l = st.gorseller()
         baslik("Görseller"); altBaslik("${l.size} görsel · ${l.count { it.acik }} seçili · dokun: seç/kaldır · basılı tut: sil ve seçenekler")
+        yatay(hap("Şimdi uygula", true) { uygula() }, hap("+ Görsel ekle", false) { gorselSec.launch(arrayOf("image/*")) })
+        val g = kart()
+        satir(g, "🔀", "Rastgele sıra", anahtar(st.gorselRastgele) { st.gorselRastgele = it })
+        satir(g, "🇹🇷", "Yalnızca Atatürk fotoğrafları", deger("")) { val x = st.gorseller(); x.forEach { it.acik = it.uri?.startsWith("asset:ataturk/") == true }; st.kaydetGorseller(x); ilkSecili(x); yenile(); yeniden() }
+        satir(g, "🕰️", "Yalnızca saatli sahneler", deger("")) { val x = st.gorseller(); x.forEach { it.acik = Sahneler.bul(this, it.uri) != null }; st.kaydetGorseller(x); ilkSecili(x); yenile(); yeniden() }
+        satir(g, "✅", "Hepsini seç", deger(""), true) { val x = st.gorseller(); x.forEach { it.acik = true }; st.kaydetGorseller(x); yenile() }
+        ekle(g, 4)
+        bolum("${l.size} görsel")
         val izgara = GridLayout(this).apply { columnCount = 3 }
         val en = (resources.displayMetrics.widthPixels - px(36) - px(18)) / 3
         fun lp() = GridLayout.LayoutParams().apply { width = en; height = en * 16 / 9; setMargins(px(3), px(3), px(3), px(3)) }
@@ -1130,13 +1176,6 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { gorselSec.launch(arrayOf("image/*")) } }
         izgara.addView(ekleK, lp())
         ekle(izgara, 14)
-        bolum("Dönüş")
-        val g = kart()
-        satir(g, "🔀", "Rastgele sıra", anahtar(st.gorselRastgele) { st.gorselRastgele = it })
-        satir(g, "🇹🇷", "Yalnızca Atatürk fotoğrafları", deger("")) { val x = st.gorseller(); x.forEach { it.acik = it.uri?.startsWith("asset:ataturk/") == true }; st.kaydetGorseller(x); ilkSecili(x); yenile(); yeniden() }
-        satir(g, "🕰️", "Yalnızca saatli sahneler", deger("")) { val x = st.gorseller(); x.forEach { it.acik = Sahneler.bul(this, it.uri) != null }; st.kaydetGorseller(x); ilkSecili(x); yenile(); yeniden() }
-        satir(g, "✅", "Hepsini seç", deger(""), true) { val x = st.gorseller(); x.forEach { it.acik = true }; st.kaydetGorseller(x); yenile() }
-        ekle(g, 0)
     }
 
     private fun gorselKare(g: Gorsel, i: Int, en: Int): View {
@@ -1152,10 +1191,11 @@ class MainActivity : AppCompatActivity() {
         f.setOnClickListener { val x = st.gorseller(); x[i].acik = !x[i].acik; st.kaydetGorseller(x); durum(x[i].acik) }
         f.setOnLongClickListener {
             val benim = g.uri != null && !g.uri.startsWith("asset:")
-            val ops = if (benim) arrayOf("Kilit önizlemesinde göster", "Saat ve söz yerleşimi", "Sil") else arrayOf("Kilit önizlemesinde göster", "Saat ve söz yerleşimi", "Sil (hazır görsel)")
+            val ops = arrayOf("Şimdi uygula", "Kilit önizlemesinde göster", "Saat ve söz yerleşimi", if (benim) "Sil" else "Sil (hazır görsel)")
             AlertDialog.Builder(this).setTitle(g.ad).setItems(ops) { _, w ->
-                if (w == 0) { st.gIndex = i; sayfa = 0; kur() }
-                else if (w == 1) yerlesimDialog(g)
+                if (w == 0) { st.gIndex = i; uygula() }
+                else if (w == 1) { st.gIndex = i; sayfa = 0; kur() }
+                else if (w == 2) yerlesimDialog(g)
                 else AlertDialog.Builder(this).setTitle("Görsel silinsin mi?").setMessage(g.ad + if (benim) "" else "\n\nHazır görseller silinince listeye geri gelmez.").setPositiveButton("Sil") { _, _ -> val x = st.gorseller(); x.removeAt(i); st.kaydetGorseller(x); st.gIndex = -1; yenile() }.setNegativeButton("Vazgeç", null).show() }.show(); true }
         return f
     }
@@ -1178,7 +1218,7 @@ class MainActivity : AppCompatActivity() {
         }
         ekle(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(cipler) }, 14)
         val hepsiAcik = gorunen.all { l[it].acik }
-        yatay(hap("+ Söz ekle", true) { sozEkle() }, hap(if (hepsiAcik) "Bunları kaldır" else "Bunları seç", false) {
+        yatay(hap("Şimdi uygula", true) { uygula() }, hap("+ Söz ekle", false) { sozEkle() }, hap(if (hepsiAcik) "Bunları kaldır" else "Bunları seç", false) {
             val x = st.sozler(); gorunen.forEach { x[it].acik = !hepsiAcik }; st.kaydetSozler(x); yenile() })
         val g = kart()
         satir(g, "✅", "Yalnızca doğrulanmış sözler", anahtar(st.yalnizDogrulanmis) { st.yalnizDogrulanmis = it })
@@ -1203,9 +1243,10 @@ class MainActivity : AppCompatActivity() {
         k.addView(m, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = px(12) })
         k.setOnClickListener { val x = st.sozler(); x[i].acik = !x[i].acik; st.kaydetSozler(x); durum(x[i].acik) }
         k.setOnLongClickListener {
-            val ops = arrayOf("Kilit önizlemesinde göster", "Sil")
+            val ops = arrayOf("Şimdi uygula", "Kilit önizlemesinde göster", "Sil")
             AlertDialog.Builder(this).setItems(ops) { _, w ->
-                if (w == 0) { st.sIndex = i; sayfa = 0; kur() }
+                if (w == 0) { st.sIndex = i; uygula() }
+                else if (w == 1) { st.sIndex = i; sayfa = 0; kur() }
                 else AlertDialog.Builder(this).setTitle("Söz silinsin mi?").setMessage("“" + s.metin.take(120) + "”").setPositiveButton("Sil") { _, _ -> val x = st.sozler(); x.removeAt(i); st.kaydetSozler(x); st.sIndex = -1; yenile() }.setNegativeButton("Vazgeç", null).show() }.show(); true }
         return k
     }
@@ -1260,6 +1301,7 @@ class MainActivity : AppCompatActivity() {
         satir(g2, "🔠", "Saat/takvim boyutu", deger(boyAd[st.saatBoyut.coerceIn(0, 2)])) { secDialog("Saat/takvim boyutu", boyAd, st.saatBoyut) { st.saatBoyut = it; yenile(); yeniden() } }
         satir(g2, "⏰", "Sahnedeki saate canlı ibre ve tarih", anahtar(st.sahneSaati) { st.sahneSaati = it; yeniden() })
         satir(g2, "🔒", "Kilit ekranında uygulama saati", anahtar(st.kilitSaati) { st.kilitSaati = it; yeniden() })
+        satir(g2, "📱", "Kilit ekranına resim bas (Xiaomi / HyperOS)", anahtar(Degistirici.kilitResimli(this)) { v -> getSharedPreferences("kilit", MODE_PRIVATE).edit().putBoolean("kilitResmi", v).apply(); uygula() })
         satir(g2, "🖼️", "Atatürk fotoğrafları tam ekran", anahtar(st.fotoTamEkran) { st.fotoTamEkran = it; yeniden() })
         satir(g2, "✅", "Yalnızca doğrulanmış sözler", anahtar(st.yalnizDogrulanmis) { st.yalnizDogrulanmis = it })
         satir(g2, "📖", "Kaynak satırını göster", anahtar(st.kaynakGoster) { st.kaynakGoster = it }, true)
