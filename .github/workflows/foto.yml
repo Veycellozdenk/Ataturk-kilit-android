@@ -103,7 +103,7 @@ jobs:
           git add -A app/src/main/assets/ataturk && git commit -m "Seçilmiş netleştirilmiş/renkli Atatürk fotoğrafları (renk2-$N)" && git push
   onar:
     if: contains(github.event.head_commit.message, '[onar]')
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     timeout-minutes: 350
     permissions: { contents: write }
     steps:
