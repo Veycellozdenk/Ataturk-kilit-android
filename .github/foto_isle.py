@@ -11,8 +11,8 @@ os.makedirs('/tmp/net', exist_ok=True); os.makedirs('/tmp/gri', exist_ok=True); 
 
 from basicsr.archs.rrdbnet_arch import RRDBNet
 from realesrgan import RealESRGANer
-m4 = RealESRGANer(scale=4, model_path='/tmp/w/RealESRGAN_x4plus.pth', model=RRDBNet(3, 64, 23, 32, 4, 4), tile=320, tile_pad=10, half=False)
-m2 = RealESRGANer(scale=2, model_path='/tmp/w/RealESRGAN_x2plus.pth', model=RRDBNet(3, 64, 23, 32, 2, 2), tile=320, tile_pad=10, half=False)
+m4 = RealESRGANer(scale=4, model_path='/tmp/w/RealESRGAN_x4plus.pth', model=RRDBNet(num_in_ch=3, num_out_ch=3, num_feat=64, num_block=23, num_grow_ch=32, scale=4), tile=320, tile_pad=10, half=False)
+m2 = RealESRGANer(scale=2, model_path='/tmp/w/RealESRGAN_x2plus.pth', model=RRDBNet(num_in_ch=3, num_out_ch=3, num_feat=64, num_block=23, num_grow_ch=32, scale=2), tile=320, tile_pad=10, half=False)
 
 rapor = []
 dosyalar = sorted(f for f in glob.glob(KAYNAK + '/*') if f.lower().endswith(('.jpg', '.jpeg', '.png')))
