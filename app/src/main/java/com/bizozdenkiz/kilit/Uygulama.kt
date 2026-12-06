@@ -114,7 +114,7 @@ class Store(private val ctx: Context) {
     var sIndex: Int get() = p.getInt("si", -1); set(v) = p.edit().putInt("si", v).apply()
     var sahneSaati: Boolean get() = p.getBoolean("sahneSaati", true); set(v) = p.edit().putBoolean("sahneSaati", v).apply()
     /** Kilit ekranında telefonun kendi saati zaten var: uygulama saati orada varsayılan olarak gizli (üst üste binmesin). */
-    var kilitSaati: Boolean get() = p.getBoolean("kilitSaati", false); set(v) = p.edit().putBoolean("kilitSaati", v).apply()
+    var kilitSaati: Boolean get() = p.getBoolean("kilitSaati", true); set(v) = p.edit().putBoolean("kilitSaati", v).apply()
     var saatBoyut: Int get() = p.getInt("saatBoyut", 2); set(v) = p.edit().putInt("saatBoyut", v).apply()
     var fotoTamEkran: Boolean get() = p.getBoolean("fotoTam", true); set(v) = p.edit().putBoolean("fotoTam", v).apply()
     var uygulandi: Boolean get() = p.getBoolean("uygulandi", false); set(v) = p.edit().putBoolean("uygulandi", v).apply()
@@ -226,7 +226,7 @@ object Cizici {
     }
 
     /** katman: 0 = hepsi, 1 = yalnızca arka plan (parallax arka katmanı), 2 = yalnızca saat, tarih ve söz (saydam ön katman). */
-    fun ciz(ctx: Context, w: Int, h: Int, g: Gorsel?, s: Soz?, st: Store, saatCiz: Boolean = true, temaOver: Int = -1, saatOver: Int = -1, katman: Int = 0, ibre: Boolean = saatCiz): Bitmap {
+    fun ciz(ctx: Context, w: Int, h: Int, g: Gorsel?, s: Soz?, st: Store, saatCiz: Boolean = true, temaOver: Int = -1, saatOver: Int = -1, katman: Int = 0, ibre: Boolean = saatCiz, kilit: Boolean = false): Bitmap {
         val tema = if (temaOver >= 0) temaOver else st.tema
         val y = if (g != null) st.yerlesim(g.id) else intArrayOf(0, 0, -1)
         val saatStili = when { saatOver >= 0 -> saatOver; y[2] >= 0 -> y[2]; else -> st.saatStili }
@@ -236,8 +236,9 @@ object Cizici {
         if (foto != null) {
             val uri = g!!.uri!!
             if (st.fotoTamEkran) {
-                if (katman != 2) fotoTam(ctx, c, w, h, uri, y[0])
-                if (katman != 1) fotoTamUst(c, w, h, s, st, tema, if (saatCiz) saatStili else Store.SAAT_YOK, y[0] == 1, foto)
+                // Kilit ekranında telefonun büyük saati ortada durur: kartlar üst bölgeye, yüz ortaya, söz alta.
+                if (katman != 2) fotoTam(ctx, c, w, h, uri, if (kilit) 1 else y[0])
+                if (katman != 1) fotoTamUst(c, w, h, s, st, tema, if (saatCiz) saatStili else Store.SAAT_YOK, y[0] == 1 || kilit, foto)
                 return bmp
             }
             val ters = y[0] == 3
@@ -341,8 +342,8 @@ object Cizici {
     private fun fotoTamUst(c: Canvas, w: Int, h: Int, s: Soz?, st: Store, tema: Int, stil: Int, ust: Boolean, foto: Ataturk.Foto) {
         val u = birim(w, h); val cal = Calendar.getInstance(Locale("tr"))
         val e = listOf(0f, .5f, 1f)[st.saatBoyut.coerceIn(0, 2)] // Küçük / Orta / Büyük
-        val bt = if (ust) h * .06f else h * (.6f - .08f * e)
-        val bb = if (ust) h * (.2f + .12f * e) else h * (.72f + .04f * e)
+        val bt = if (ust) h * .05f else h * (.6f - .08f * e)
+        val bb = if (ust) h * (.17f + .11f * e) else h * (.72f + .04f * e)
         val kp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x88FFFFFF.toInt(); textSize = u * .024f; textAlign = Paint.Align.CENTER }
         c.drawText("Atatürk" + (if (foto.yil.isNotBlank()) ", ${foto.yil}" else "") + " · Wikimedia Commons", w / 2f, h * .905f, kp)
         // Saat kapalıysa (kilit ekranı: telefonun kendi saati ve tarihi görünür) ortayı boş bırak, yalnızca söz en altta.
@@ -753,8 +754,8 @@ class ParallaxDuvar : WallpaperService() {
                     val k = 1f + .04f * st.parallaxGuc.coerceIn(1, 3)
                     val kilitli = kilitModu || (ctx.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager)?.isKeyguardLocked == true
                     val saatli = !kilitli || st.kilitSaati
-                    val a = Cizici.ciz(ctx, (ww * k).toInt(), (hh * k).toInt(), g, s, st, saatCiz = saatli, katman = 1, ibre = true)
-                    val u = Cizici.ciz(ctx, ww, hh, g, s, st, saatCiz = saatli, katman = 2)
+                    val a = Cizici.ciz(ctx, (ww * k).toInt(), (hh * k).toInt(), g, s, st, saatCiz = saatli, katman = 1, ibre = true, kilit = kilitli)
+                    val u = Cizici.ciz(ctx, ww, hh, g, s, st, saatCiz = saatli, katman = 2, kilit = kilitli)
                     h.post { arkaB = a; ustB = u; ciz() }
                 }
             }
@@ -983,8 +984,13 @@ class MainActivity : AppCompatActivity() {
         val g = st.gorseller().getOrNull(st.gIndex)
         val sahneMi = st.sahneSaati && Sahneler.bul(this, g?.uri) != null
         val canli = runCatching { WallpaperManager.getInstance(this).wallpaperInfo?.packageName == packageName }.getOrDefault(false)
-        val m = when { !ok -> "Uygulanamadı"; sahneMi && !canli -> "Uygulandı. Sahnedeki saatin ibreleri yalnızca Parallax (canlı) duvar kâğıdında döner; sabit resimde saat çizilmez."; else -> "Duvar kâğıdı uygulandı" }
-        runOnUiThread { Toast.makeText(this, m, if (sahneMi && !canli) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show() }
+        val saatIstendi = sahneMi || st.saatStili != Store.SAAT_YOK
+        runOnUiThread {
+            if (ok && saatIstendi && !canli) AlertDialog.Builder(this).setTitle("Saat için canlı duvar kâğıdı gerekli")
+                .setMessage("Resim uygulandı, ancak sabit resim dakikada bir yenilenemediği için üzerine saat ve ibre çizilmez.\n\nKilit ekranında ve ana ekranda çalışan saat (dijital, analog, sahne ibreleri) için canlı duvar kâğıdını kurun.")
+                .setPositiveButton("Canlı saati kur") { _, _ -> parallaxKur() }.setNegativeButton("Sonra", null).show()
+            else Toast.makeText(this, if (ok) "Duvar kâğıdı uygulandı" else "Uygulanamadı", Toast.LENGTH_SHORT).show()
+        }
     }
     private fun hizli(i: Int) { when (i) { 0 -> gorselSec.launch(arrayOf("image/*")); 1 -> sozEkle(); 2 -> runCatching { startActivity(Intent(Settings.ACTION_DREAM_SETTINGS)) }; else -> sonraki() } }
 
