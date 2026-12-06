@@ -239,9 +239,9 @@ object Cizici {
             val uri = g!!.uri!!
             if (st.fotoTamEkran) {
                 // Kilit ekranında telefonun büyük saati ortada durur: kartlar üst bölgeye, yüz ortaya, söz alta.
-                val kilitUst = kilit && st.telSaat == 0 // telefon saati ortadaysa kartlar üstte, değilse altta
-                if (katman != 2) fotoTam(ctx, c, w, h, uri, if (kilitUst) 1 else if (kilit) 0 else y[0])
-                if (katman != 1) fotoTamUst(c, w, h, s, st, tema, if (saatCiz) saatStili else Store.SAAT_YOK, if (kilit) kilitUst else y[0] == 1, foto)
+                // Kilit ekranı önizlemeyle birebir aynı: kullanıcının yerleşim ayarı her yerde geçerli.
+                if (katman != 2) fotoTam(ctx, c, w, h, uri, y[0])
+                if (katman != 1) fotoTamUst(c, w, h, s, st, tema, if (saatCiz) saatStili else Store.SAAT_YOK, y[0] == 1, foto)
                 return bmp
             }
             val ters = y[0] == 3
@@ -270,12 +270,16 @@ object Cizici {
         if (sahne != null && y[1] == 0) zk = 2
         if (saatVar) saat(c, w, h, u, tema, saatStili, sk)
         // Saati ve takvimi altta olan sahnelerde söz, eşyaların hemen üstündeki boş duvara konur (telefon saati ortada büyük değilse).
-        var sozAlt = -1f
-        if (sahne != null && y[1] == 0 && !(kilit && st.telSaat == 0)) {
+        // Saati ve takvimi altta olan sahnelerde üst kısım telefonun saatine bırakılır; söz eşyaların altındaki masaya sığdırılır.
+        if (sahne != null && y[1] == 0) {
             val ustK = minOf(sahne.cy - sahne.r * w / h, if (sahne.tr > sahne.tl) sahne.tt else 1f)
-            if (ustK > .42f) sozAlt = h * (ustK - .025f)
+            if (ustK > .42f) {
+                val altK = maxOf(sahne.cy + sahne.r * w / h, sahne.tb)
+                if (s != null) sozBlok(c, w, u, s, st, tema, h * (altK + .015f), h * .875f)
+                return bmp
+            }
         }
-        if (s != null) soz(c, w, h, u, s, st, tema, zk, sozAlt)
+        if (s != null) soz(c, w, h, u, s, st, tema, zk)
         return bmp
     }
 
@@ -1146,8 +1150,6 @@ class MainActivity : AppCompatActivity() {
         satir(g2, "🕰️", "Saat stili", deger(SAAT_AD[st.saatStili.coerceIn(0, 4)])) { secDialog("Saat stili", SAAT_AD, st.saatStili) { st.saatStili = it; yenile(); yeniden() } }
         val boyAd = listOf("Küçük", "Orta", "Büyük")
         satir(g2, "🔠", "Saat/takvim boyutu", deger(boyAd[st.saatBoyut.coerceIn(0, 2)])) { secDialog("Saat/takvim boyutu", boyAd, st.saatBoyut) { st.saatBoyut = it; yenile(); yeniden() } }
-        val telAd = listOf("Ortada büyük", "Üstte küçük", "Üst yarıda çok büyük")
-        satir(g2, "📱", "Telefonun kilit saati", deger(telAd[st.telSaat.coerceIn(0, 2)])) { secDialog("Telefonun kilit saati (Xiaomi: Kilit ekranı > Saat)", telAd, st.telSaat) { st.telSaat = it; yenile(); yeniden() } }
         satir(g2, "⏰", "Sahnedeki saate canlı ibre ve tarih", anahtar(st.sahneSaati) { st.sahneSaati = it; yeniden() })
         satir(g2, "🔒", "Kilit ekranında uygulama saati", anahtar(st.kilitSaati) { st.kilitSaati = it; yeniden() })
         satir(g2, "🖼️", "Atatürk fotoğrafları tam ekran", anahtar(st.fotoTamEkran) { st.fotoTamEkran = it; yeniden() })
