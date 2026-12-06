@@ -269,7 +269,13 @@ object Cizici {
         var (sk, zk) = konumlar(analiz, y[0], y[1], saatVar)
         if (sahne != null && y[1] == 0) zk = 2
         if (saatVar) saat(c, w, h, u, tema, saatStili, sk)
-        if (s != null) soz(c, w, h, u, s, st, tema, zk)
+        // Saati ve takvimi altta olan sahnelerde söz, eşyaların hemen üstündeki boş duvara konur (telefon saati ortada büyük değilse).
+        var sozAlt = -1f
+        if (sahne != null && y[1] == 0 && !(kilit && st.telSaat == 0)) {
+            val ustK = minOf(sahne.cy - sahne.r * w / h, if (sahne.tr > sahne.tl) sahne.tt else 1f)
+            if (ustK > .42f) sozAlt = h * (ustK - .025f)
+        }
+        if (s != null) soz(c, w, h, u, s, st, tema, zk, sozAlt)
         return bmp
     }
 
@@ -578,7 +584,7 @@ object Cizici {
         }
     }
 
-    private fun soz(c: Canvas, w: Int, h: Int, u: Float, s: Soz, st: Store, tema: Int, konum: Int) {
+    private fun soz(c: Canvas, w: Int, h: Int, u: Float, s: Soz, st: Store, tema: Int, konum: Int, sozAlt: Float = -1f) {
         val pad = u * .06f; val kw = (w - pad * 4).toInt()
         val koyuYazi = tema == 2 || tema == 4
         val tp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = if (koyuYazi) 0xFF222222.toInt() else Color.WHITE; textSize = u * .046f
@@ -589,7 +595,7 @@ object Cizici {
         val tp2 = TextPaint(tp).apply { textSize = u * .032f; alpha = 220 }
         val l2 = StaticLayout.Builder.obtain(alt, 0, alt.length, tp2, kw).build()
         val kh = l1.height + (if (alt.isEmpty()) 0 else l2.height + (u * .02f).toInt()) + pad * 1.6f
-        val top = when (konum) { 0 -> h * .07f; 1 -> h * .5f - kh / 2; else -> h * .82f - kh }
+        val top = if (sozAlt > 0f) maxOf(h * .22f, sozAlt - kh) else when (konum) { 0 -> h * .07f; 1 -> h * .5f - kh / 2; else -> h * .82f - kh }
         val kutu = RectF(pad, top, w - pad, top + kh)
         val kutuRenk = when (tema) { 1 -> 0x33FFFFFF; 2 -> 0xD9F3E6CF.toInt(); 4 -> 0xE6F3F1ED.toInt(); 3 -> 0x99000000.toInt(); else -> 0x8C1E120A.toInt() }
         val kr = if (tema == 2) u * .006f else u * .033f
