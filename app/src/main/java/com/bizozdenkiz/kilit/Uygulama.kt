@@ -249,7 +249,7 @@ object Cizici {
                 // Kilit ekranında telefonun büyük saati ortada durur: kartlar üst bölgeye, yüz ortaya, söz alta.
                 // Kilit ekranı önizlemeyle birebir aynı: kullanıcının yerleşim ayarı her yerde geçerli.
                 if (katman != 2) fotoTam(ctx, c, w, h, uri, st, if (saatCiz) saatStili else Store.SAAT_YOK, y[0] == 1)
-                if (katman != 1) fotoTamUst(c, w, h, s, st, tema, if (saatCiz) saatStili else Store.SAAT_YOK, y[0] == 1, foto)
+                if (katman != 1) fotoTamUst(ctx, uri, c, w, h, s, st, tema, if (saatCiz) saatStili else Store.SAAT_YOK, y[0] == 1, foto)
                 return bmp
             }
             val ters = y[0] == 3
@@ -354,30 +354,52 @@ object Cizici {
         return sonuc
     }
 
-    /** Saat/takvim kartlarının üst ve alt sınırı (piksel). */
-    private fun kartBandi(h: Int, st: Store, ust: Boolean): FloatArray {
-        val e = listOf(0f, .5f, 1f)[st.saatBoyut.coerceIn(0, 2)] // Küçük / Orta / Büyük
-        return if (ust) floatArrayOf(h * .115f, h * (.23f + .07f * e)) else floatArrayOf(h * (.6f - .08f * e), h * (.72f + .04f * e))
+    private val planlar = HashMap<String, FloatArray>()
+
+    /** Saat kartının gerçek yüksekliği (saatBandi ile aynı hesap). */
+    private fun kartH(w: Int, u: Float, bh: Float, stil: Int): Float =
+        if (stil == Store.SAAT_YOK || stil == Store.SAAT_YAPRAK) minOf(bh * .95f, u * .6f)
+        else minOf(bh * .92f, u * .62f, w * .9f / ((if (stil == Store.SAAT_ANALOG || stil == Store.SAAT_DEV) .86f else 1.25f) + 1f))
+
+    /** Fotoğraf yerleşim planı: [kart üstü, kart altı, yüz bandı üstü, yüz bandı altı] (piksel). Kartlar sözün hemen üstüne oturur; yüz sığmazsa kartlar kendiliğinden küçülür. Üstteki ~.34h telefonun saat/tarih/hava sütununa bırakılır. */
+    private fun plan(ctx: Context, w: Int, h: Int, uri: String, st: Store, stil: Int, ust: Boolean): FloatArray {
+        val anahtar = "$uri|$w|$h|$stil|$ust|${st.saatBoyut}"
+        synchronized(planlar) { planlar[anahtar]?.let { return it } }
+        val u = birim(w, h)
+        val ustSinir = h * .34f
+        val sonuc: FloatArray = if (stil == Store.SAAT_YOK) floatArrayOf(h * .6f, h * .6f, ustSinir, h * .6f)
+        else if (ust) {
+            val e = listOf(0f, .5f, 1f)[st.saatBoyut.coerceIn(0, 2)]
+            val bb = h * (.23f + .07f * e)
+            floatArrayOf(h * .115f, bb, maxOf(ustSinir, bb + h * .01f), h * .6f)
+        } else {
+            val b = yukle(ctx, uri, w, h); val f = b?.let { yuz(it, uri) }
+            val dolgu = if (b != null) max(w / b.width.toFloat(), h / b.height.toFloat()) else 1f
+            val yuzH = if (b != null && f != null) f.height() * b.height * dolgu else 0f
+            val bb = h * .76f
+            var r = floatArrayOf(h * .6f, bb, ustSinir, h * .585f)
+            for (seviye in st.saatBoyut.coerceIn(0, 2) downTo 0) {
+                val bt = bb - kartH(w, u, h * (.12f + .06f * seviye), stil) / .92f
+                r = floatArrayOf(bt, bb, ustSinir, bt - h * .015f)
+                if (yuzH <= (r[3] - r[2]) * .96f) break
+            }
+            r
+        }
+        synchronized(planlar) { planlar[anahtar] = sonuc }
+        return sonuc
     }
 
-    /** Yüzün sığacağı boş bant: üstte telefonun saat/tarih/hava sütunu (~.34h), altta kartlar ya da söz. */
-    private fun yuzBandi(h: Int, st: Store, stil: Int, ust: Boolean): FloatArray {
-        if (stil == Store.SAAT_YOK) return floatArrayOf(h * .35f, h * .6f)
-        val k = kartBandi(h, st, ust)
-        return if (ust) floatArrayOf(maxOf(h * .35f, k[1] + h * .01f), h * .6f) else floatArrayOf(h * .35f, k[0] - h * .015f)
-    }
-
-    /** Tam ekran Atatürk fotoğrafı: yüz, telefon saati ile kartlar arasındaki boş banda gelir; sığmazsa fotoğraf küçülür, kenarlar fotoğrafın bulanık hâliyle dolar. */
+    /** Tam ekran Atatürk fotoğrafı: yüz, telefon saati ile kartlar arasındaki boş banda gelir; sığmazsa fotoğraf küçülür, kenarlar fotoğrafın yumuşak bulanık hâliyle dolar. */
     private fun fotoTam(ctx: Context, c: Canvas, w: Int, h: Int, uri: String, st: Store, stil: Int, ust: Boolean) {
         val b = yukle(ctx, uri, w, h) ?: run { c.drawColor(0xFF1A1410.toInt()); return }
-        val bant = yuzBandi(h, st, stil, ust)
-        val hedefY = (bant[0] + bant[1]) / 2f
+        val p = plan(ctx, w, h, uri, st, stil, ust)
+        val hedefY = (p[2] + p[3]) / 2f
         val f = yuz(b, uri)
         var olcek = max(w / b.width.toFloat(), h / b.height.toFloat())
-        var ox: Float; var oy: Float
+        val ox: Float; val oy: Float
         if (f != null) {
             val yh = f.height() * b.height * olcek
-            val sig = (bant[1] - bant[0]) * .96f
+            val sig = (p[3] - p[2]) * .96f
             if (yh > sig) olcek *= sig / yh
             val dw = b.width * olcek; val dh = b.height * olcek
             ox = if (dw >= w) (w * .5f - f.centerX() * dw).coerceIn(w - dw, 0f) else (w - dw) / 2f
@@ -385,28 +407,30 @@ object Cizici {
         } else {
             val dw = b.width * olcek; val dh = b.height * olcek
             ox = (w - dw) / 2f
-            oy = (hedefY - .3f * dh).coerceIn(h - dh, 0f)
+            oy = (hedefY - .25f * dh).coerceIn(h - dh, 0f)
         }
         val dw = b.width * olcek; val dh = b.height * olcek
+        val fp = Paint(Paint.FILTER_BITMAP_FLAG)
         if (ox > .5f || oy > .5f || ox + dw < w - .5f || oy + dh < h - .5f) {
-            // Boş kalan kenarlar: aynı fotoğrafın bulanık, koyulaştırılmış hâli
-            val kucuk = Bitmap.createScaledBitmap(b, maxOf(1, b.width / 28), maxOf(1, b.height / 28), true)
-            val ko = max(w / kucuk.width.toFloat(), h / kucuk.height.toFloat())
-            val kw = kucuk.width * ko; val kh = kucuk.height * ko
-            c.drawBitmap(kucuk, null, RectF((w - kw) / 2f, (h - kh) / 2f, (w + kw) / 2f, (h + kh) / 2f), Paint(Paint.FILTER_BITMAP_FLAG))
-            c.drawColor(0x8C000000.toInt())
-            val r = RectF(ox, oy, ox + dw, oy + dh)
-            c.drawRect(r, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x66000000; maskFilter = BlurMaskFilter(birim(w, h) * .03f, BlurMaskFilter.Blur.OUTER) })
+            // Boş kalan kenarlar: aynı fotoğrafın iki aşamada büyütülmüş, yumuşak bulanık ve koyulaştırılmış hâli
+            val k1 = Bitmap.createScaledBitmap(b, maxOf(2, b.width / 40), maxOf(2, b.height / 40), true)
+            val k2 = Bitmap.createBitmap(maxOf(2, w / 10), maxOf(2, h / 10), Bitmap.Config.ARGB_8888)
+            val ko = max(k2.width / k1.width.toFloat(), k2.height / k1.height.toFloat())
+            Canvas(k2).drawBitmap(k1, null, RectF((k2.width - k1.width * ko) / 2f, (k2.height - k1.height * ko) / 2f, (k2.width + k1.width * ko) / 2f, (k2.height + k1.height * ko) / 2f), fp)
+            c.drawBitmap(k2, null, RectF(0f, 0f, w.toFloat(), h.toFloat()), fp)
+            c.drawColor(0x99000000.toInt())
+            k1.recycle(); k2.recycle()
+            c.drawRect(RectF(ox, oy, ox + dw, oy + dh), Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x88000000.toInt(); maskFilter = BlurMaskFilter(birim(w, h) * .04f, BlurMaskFilter.Blur.OUTER) })
         }
-        c.drawBitmap(b, null, RectF(ox, oy, ox + dw, oy + dh), Paint(Paint.FILTER_BITMAP_FLAG))
+        c.drawBitmap(b, null, RectF(ox, oy, ox + dw, oy + dh), fp)
         c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), Paint().apply { shader = LinearGradient(0f, 0f, 0f, h.toFloat(),
             intArrayOf(0x66000000, 0x00000000, 0x00000000, 0xA6000000.toInt(), 0xE6000000.toInt()), floatArrayOf(0f, .2f, .5f, .7f, 1f), Shader.TileMode.CLAMP) })
     }
 
-    /** Tam ekran fotoğrafta saat/takvim ve söz: varsayılan alt bölümde, saat "Üst" seçilirse saat üstte. */
-    private fun fotoTamUst(c: Canvas, w: Int, h: Int, s: Soz?, st: Store, tema: Int, stil: Int, ust: Boolean, foto: Ataturk.Foto) {
+    /** Tam ekran fotoğrafta saat/takvim ve söz: kartlar sözün hemen üstünde, saat "Üst" seçilirse saat üstte. */
+    private fun fotoTamUst(ctx: Context, uri: String, c: Canvas, w: Int, h: Int, s: Soz?, st: Store, tema: Int, stil: Int, ust: Boolean, foto: Ataturk.Foto) {
         val u = birim(w, h); val cal = Calendar.getInstance(Locale("tr"))
-        val k = kartBandi(h, st, ust); val bt = k[0]; val bb = k[1]
+        val p = plan(ctx, w, h, uri, st, stil, ust); val bt = p[0]; val bb = p[1]
         val kp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x88FFFFFF.toInt(); textSize = u * .024f; textAlign = Paint.Align.CENTER }
         val kunye = "Atatürk" + (if (foto.yil.isNotBlank()) ", ${foto.yil}" else "") + " · Wikimedia Commons"
         if (stil == Store.SAAT_YOK) { c.drawText(kunye, w / 2f, h * .605f, kp); if (s != null) sozBlok(c, w, u, s, st, tema, h * .62f, h * .855f); return }
