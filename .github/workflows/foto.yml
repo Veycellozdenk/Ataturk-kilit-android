@@ -54,3 +54,50 @@ jobs:
           for f in z/ataturk/*.jpg; do cp "$f" app/src/main/assets/ataturk/; done
           git config user.name github-actions; git config user.email github-actions@users.noreply.github.com
           git add -A app/src/main/assets/ataturk && git commit -m "Renkli ve netleştirilmiş Atatürk fotoğrafları (foto-$N)" && git push
+  renk2:
+    if: contains(github.event.head_commit.message, '[renk2]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.10' }
+      - name: Kurulum
+        run: |
+          pip install torch==2.2.0 torchvision==0.17.0 --index-url https://download.pytorch.org/whl/cpu
+          pip install "numpy<2" opencv-python-headless pillow huggingface_hub timm
+          git clone --depth 1 https://github.com/piddnad/DDColor /tmp/DDColor
+          grep -viE '^(torch|torchvision|numpy|opencv)' /tmp/DDColor/requirements.txt > /tmp/r.txt || true
+          pip install -r /tmp/r.txt "numpy<2"
+          wget -q -O z.zip https://github.com/${{ github.repository }}/releases/download/foto-2/renkli-ataturk.zip
+          mkdir -p /tmp/z && unzip -qo z.zip -d /tmp/z
+      - name: Renklendir (iki model)
+        run: python .github/renk2.py
+      - name: Paketle
+        run: |
+          cd out && zip -qr ../secenekler.zip orj ms pp && cd onizleme && zip -qr ../../onizleme3.zip .
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: renk2-${{ github.run_number }}
+          name: Renk seçenekleri ${{ github.run_number }}
+          prerelease: true
+          files: |
+            secenekler.zip
+            onizleme3.zip
+  secim:
+    if: contains(github.event.head_commit.message, '[secim-uygula ')
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Seçimleri assets'e koy
+        env:
+          MSG: ${{ github.event.head_commit.message }}
+        run: |
+          N=$(echo "$MSG" | sed -n 's/.*\[secim-uygula \([0-9]*\)\].*/\1/p')
+          wget -q -O s.zip https://github.com/${{ github.repository }}/releases/download/renk2-$N/secenekler.zip
+          unzip -qo s.zip -d s
+          while IFS=$'\t' read -r dosya k; do [ -n "$dosya" ] && cp "s/$k/$dosya" app/src/main/assets/ataturk/; done < .github/foto_secim.tsv
+          git config user.name github-actions; git config user.email github-actions@users.noreply.github.com
+          git add -A app/src/main/assets/ataturk && git commit -m "Seçilmiş netleştirilmiş/renkli Atatürk fotoğrafları (renk2-$N)" && git push
