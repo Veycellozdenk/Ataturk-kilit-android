@@ -275,11 +275,13 @@ object Cizici {
         // Saati ve takvimi altta olan sahnelerde söz, eşyaların hemen üstündeki boş duvara konur (telefon saati ortada büyük değilse).
         // Saati ve takvimi altta olan sahnelerde üst kısım telefonun saatine bırakılır; söz eşyaların altındaki masaya sığdırılır.
         if (sahne != null && y[1] == 0) {
-            val altK = maxOf(sahne.cy + sahne.r * w / h, if (sahne.tr > sahne.tl) sahne.tb else 0f)
-            if (altK < .77f) {
-                if (s != null) sozBlok(c, w, u, s, st, tema, h * (altK + .015f), h * .855f)
-                return bmp
-            }
+            val altK = maxOf(sahne.cy + sahne.r * w / h, if (sahne.tr > sahne.tl) sahne.tb else 0f, if (sahne.fb > sahne.ft) sahne.fb else 0f)
+            var ustK = sahne.cy - sahne.r * w / h
+            if (sahne.tr > sahne.tl) ustK = minOf(ustK, sahne.tt)
+            if (sahne.fb > sahne.ft) ustK = minOf(ustK, sahne.ft)
+            val altB = maxOf(altK + .015f, .44f); val altBos = .855f - altB; val ustBos = ustK - .02f - .44f
+            if (altBos >= .08f && altBos >= ustBos) { if (s != null) sozBlok(c, w, u, s, st, tema, h * altB, h * .855f); return bmp }
+            if (ustBos >= .08f) { if (s != null) sozBlok(c, w, u, s, st, tema, h * .44f, h * (ustK - .02f)); return bmp }
         }
         if (s != null) soz(c, w, h, u, s, st, tema, zk)
         return bmp
