@@ -725,7 +725,9 @@ object Degistirici {
         // Kilit ekranının ayrı bir duvar kâğıdı yoksa parallax hem ana hem kilit ekranını çiziyor demektir: üstüne sabit resim basılmaz.
         val kilitAyri = runCatching { wm.getWallpaperId(WallpaperManager.FLAG_LOCK) >= 0 }.getOrDefault(true)
         var son = bayrak
-        if (bizimCanli) { son = son and WallpaperManager.FLAG_SYSTEM.inv(); if (!kilitAyri) son = son and WallpaperManager.FLAG_LOCK.inv() }
+        // Canlı duvar kâğıdımız açıksa hem ana hem kilit ekranını o çizer (ibreler döner). Kilide sabit resim basılmaz; daha önce basılmış/telefonun koyduğu ayrı kilit resmi kaldırılır,
+        // yoksa kilit ekranında ibresiz sabit resim kalır (HyperOS'ta görülen hata).
+        if (bizimCanli) { son = 0; if (kilitAyri) runCatching { wm.clear(WallpaperManager.FLAG_LOCK) } }
         st.uygulandi = true
         if (son != 0) wm.setBitmap(bmp, null, true, son)
         bmp.recycle()
@@ -818,12 +820,15 @@ class ParallaxDuvar : WallpaperService() {
             getSharedPreferences("kilit", Context.MODE_PRIVATE).registerOnSharedPreferenceChangeListener(ayarDinle)
             val f = IntentFilter().apply { addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_USER_PRESENT) }
             runCatching { if (Build.VERSION.SDK_INT >= 33) registerReceiver(alici, f, Context.RECEIVER_NOT_EXPORTED) else registerReceiver(alici, f) }
+            // Kilit ekranında ayrı bir sabit resim varsa kaldırılır: kilit ekranını da bu canlı duvar kâğıdı (dönen ibreler) çizer.
+            if (!isPreview) runCatching { val wm = WallpaperManager.getInstance(this@ParallaxDuvar); if (wm.getWallpaperId(WallpaperManager.FLAG_LOCK) >= 0) wm.clear(WallpaperManager.FLAG_LOCK) }
         }
         private val dakika = object : Runnable { override fun run() { hazirla(); h.postDelayed(this, 60_000L - System.currentTimeMillis() % 60_000L) } }
 
         override fun onSurfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
             super.onSurfaceChanged(holder, format, width, height); w = width; hg = height; hazirla()
         }
+        override fun onSurfaceRedrawNeeded(holder: SurfaceHolder) { super.onSurfaceRedrawNeeded(holder); if (arkaB == null) hazirla() else ciz() }
         override fun onVisibilityChanged(visible: Boolean) {
             if (visible) {
                 sm = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
@@ -963,6 +968,7 @@ class MainActivity : AppCompatActivity() {
         if (intent.hasExtra("sayfa")) sayfa = intent.getIntExtra("sayfa", 0)
         // Test/kısayol ekstraları (emülatör testleri bunları kullanır)
         if (intent.hasExtra("secGorsel")) st.gIndex = intent.getIntExtra("secGorsel", 0)
+        if (intent.getBooleanExtra("degistir", false)) Thread { runCatching { Degistirici.uygula(applicationContext, false) } }.start() // test: saatlik değişim
         if (intent.hasExtra("saatStili")) st.saatStili = intent.getIntExtra("saatStili", Store.SAAT_DIJITAL)
         if (intent.hasExtra("kilitSaati")) st.kilitSaati = intent.getBooleanExtra("kilitSaati", false)
         if (intent.hasExtra("telSaat")) st.telSaat = intent.getIntExtra("telSaat", 0)
