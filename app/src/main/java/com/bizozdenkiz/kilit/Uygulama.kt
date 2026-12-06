@@ -139,6 +139,8 @@ class Store(private val ctx: Context) {
     }
     var uygulandi: Boolean get() = p.getBoolean("uygulandi", false); set(v) = p.edit().putBoolean("uygulandi", v).apply()
     var parallaxGuc: Int get() = p.getInt("pGuc", 2); set(v) = p.edit().putInt("pGuc", v).apply()
+    /** Parallax hareketi (telefon eğildikçe kayma). Kapalıyken sensör kullanılmaz, resim sabit durur. */
+    var parallaxAcik: Boolean get() = p.getBoolean("pAcik", true); set(v) = p.edit().putBoolean("pAcik", v).apply()
 
     /** Görsele özel yerleşim: [saat konumu, söz konumu (0 otomatik, 1 üst, 2 orta, 3 alt), saat stili (-1 genel ayar)]. */
     fun yerlesim(id: String): IntArray = p.getString("y_$id", null)?.split(',')?.mapNotNull { it.toIntOrNull() }?.takeIf { it.size == 3 }?.toIntArray() ?: intArrayOf(0, 0, -1)
@@ -851,6 +853,7 @@ class ParallaxDuvar : WallpaperService() {
         private var sm: SensorManager? = null
         private var arkaB: Bitmap? = null; private var ustB: Bitmap? = null
         private var gx = 0f; private var gy = 0f; private var bx = Float.NaN; private var by = 0f
+        @Volatile private var hareket = true
         private var w = 0; private var hg = 0; private var sonCizim = 0L
         private val gecikmeli = Runnable { hazirla() }
         private fun yakinda() { h.removeCallbacks(gecikmeli); h.postDelayed(gecikmeli, 300) }
@@ -902,7 +905,8 @@ class ParallaxDuvar : WallpaperService() {
         override fun onVisibilityChanged(visible: Boolean) {
             if (visible) {
                 sm = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
-                val s = sm?.getDefaultSensor(Sensor.TYPE_GRAVITY) ?: sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+                hareket = Store(this@ParallaxDuvar).parallaxAcik
+                val s = if (hareket) sm?.getDefaultSensor(Sensor.TYPE_GRAVITY) ?: sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) else null
                 if (s != null) sm?.registerListener(this, s, SensorManager.SENSOR_DELAY_GAME)
                 h.removeCallbacks(dakika); h.post(dakika)
             } else { sm?.unregisterListener(this); h.removeCallbacks(dakika) }
@@ -915,6 +919,7 @@ class ParallaxDuvar : WallpaperService() {
         }
         override fun onAccuracyChanged(s: Sensor?, a: Int) {}
         override fun onSensorChanged(e: SensorEvent) {
+            if (!hareket) { sm?.unregisterListener(this); return }
             val x = e.values[0]; val y = e.values[1]
             if (bx.isNaN()) { bx = x; by = y }
             bx += (x - bx) * .02f; by += (y - by) * .02f // yavaş kayan taban: telefon nasıl tutulursa tutulsun görüntü ortaya döner
@@ -931,12 +936,13 @@ class ParallaxDuvar : WallpaperService() {
                     if (st.gIndex !in gl.indices) st.gIndex = st.sec(gl, { it.acik }, st.gorselRastgele, -1)
                     if (st.sIndex !in sl.indices) st.sIndex = st.sec(sl, { it.acik }, st.sozRastgele, -1)
                     val g = gl.getOrNull(st.gIndex); val s = sl.getOrNull(st.sIndex)
-                    val k = 1f + .04f * st.parallaxGuc.coerceIn(1, 3)
+                    hareket = st.parallaxAcik
+                    val k = if (hareket) 1f + .04f * st.parallaxGuc.coerceIn(1, 3) else 1f
                     val kilitli = kilitModu || (ctx.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager)?.isKeyguardLocked == true
                     val saatli = !kilitli || st.kilitSaati
                     val a = Cizici.ciz(ctx, (ww * k).toInt(), (hh * k).toInt(), g, s, st, saatCiz = saatli, katman = 1, ibre = true, kilit = kilitli)
                     val u = Cizici.ciz(ctx, ww, hh, g, s, st, saatCiz = saatli, katman = 2, kilit = kilitli)
-                    h.post { arkaB = a; ustB = u; ciz() }
+                    h.post { if (!hareket) { gx = 0f; gy = 0f }; arkaB = a; ustB = u; ciz() }
                 }
             }
         }
@@ -1008,7 +1014,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         sm = getSystemService(SENSOR_SERVICE) as? SensorManager
-        (sm?.getDefaultSensor(Sensor.TYPE_GRAVITY) ?: sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER))?.let { sm?.registerListener(dinleyici, it, SensorManager.SENSOR_DELAY_GAME) }
+        if (st.parallaxAcik) (sm?.getDefaultSensor(Sensor.TYPE_GRAVITY) ?: sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER))?.let { sm?.registerListener(dinleyici, it, SensorManager.SENSOR_DELAY_GAME) }
         // Saat isteniyor ama canlı duvar kâğıdımız kurulu değilse kilit ekranında saat görünmez: her açılışta bir kez hatırlat.
         val canli = runCatching { WallpaperManager.getInstance(this).wallpaperInfo?.packageName == packageName }.getOrDefault(false)
         if (!canliSoruldu && !canli && st.saatStili != Store.SAAT_YOK && !intent.hasExtra("tamEkranTema") && !intent.hasExtra("secGorsel") && !intent.hasExtra("sayfa") && !intent.hasExtra("uiTema") && !intent.hasExtra("kilitSaati")) {
@@ -1159,7 +1165,7 @@ class MainActivity : AppCompatActivity() {
             if (Degistirici.kilitResimli(this) && st.xiaomiDuzen) { val bmp = Cizici.xiaomiKilit(this, bw, bh, gg, ss, st, true); runOnUiThread { iv.setImageBitmap(bmp); iv.scaleX = 1f; iv.scaleY = 1f; ust?.setImageDrawable(null) } }
             else if (ust == null) { val bmp = Cizici.ciz(this, bw, bh, gg, ss, st); runOnUiThread { iv.setImageBitmap(bmp) } }
             else {
-                val k = 1f + .04f * st.parallaxGuc.coerceIn(1, 3)
+                val k = if (st.parallaxAcik) 1f + .04f * st.parallaxGuc.coerceIn(1, 3) else 1f
                 val a = Cizici.ciz(this, (bw * k).toInt(), (bh * k).toInt(), gg, ss, st, katman = 1)
                 val u = Cizici.ciz(this, bw, bh, gg, ss, st, katman = 2)
                 runOnUiThread { iv.setImageBitmap(a); ust.setImageBitmap(u); iv.scaleX = k; iv.scaleY = k }
@@ -1358,6 +1364,7 @@ class MainActivity : AppCompatActivity() {
         bolum("Parallax (hareketli derinlik)")
         val gp = kart()
         satir(gp, "✨", "Parallax duvar kâğıdını kur", deger("")) { parallaxKur() }
+        satir(gp, "🌀", "Parallax hareketi (eğince kayma)", anahtar(st.parallaxAcik) { st.parallaxAcik = it; sm?.unregisterListener(dinleyici); onizleme?.apply { translationX = 0f; translationY = 0f }; onizlemeUst?.apply { translationX = 0f; translationY = 0f }; yeniden() })
         satir(gp, "📐", "Hareket miktarı", deger(listOf("Az", "Orta", "Çok")[st.parallaxGuc.coerceIn(1, 3) - 1]), true) {
             secDialog("Hareket miktarı", listOf("Az", "Orta", "Çok"), st.parallaxGuc - 1) { st.parallaxGuc = it + 1; yenile() } }
         ekle(gp, 0)
