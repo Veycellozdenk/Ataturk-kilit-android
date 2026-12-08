@@ -48,6 +48,13 @@ import android.hardware.SensorManager
 import android.service.wallpaper.WallpaperService
 import android.view.SurfaceHolder
 import android.app.KeyguardManager
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.pm.ServiceInfo
+import android.os.IBinder
+import android.os.PowerManager
 import android.content.BroadcastReceiver
 import android.content.IntentFilter
 import android.content.SharedPreferences
@@ -107,6 +114,7 @@ class Store(private val ctx: Context) {
     }
 
     var aralikDk: Int get() = p.getInt("aralik", 60); set(v) = p.edit().putInt("aralik", v).apply()
+    var sonDegisim: Long get() = p.getLong("sonDegisim", 0L); set(v) = p.edit().putLong("sonDegisim", v).apply()
     var gorselRastgele: Boolean get() = p.getBoolean("gRnd", true); set(v) = p.edit().putBoolean("gRnd", v).apply()
     var sozRastgele: Boolean get() = p.getBoolean("sRnd", true); set(v) = p.edit().putBoolean("sRnd", v).apply()
     var yalnizDogrulanmis: Boolean get() = p.getBoolean("dogru", false); set(v) = p.edit().putBoolean("dogru", v).apply()
@@ -115,7 +123,7 @@ class Store(private val ctx: Context) {
     var hedef: Int get() = p.getInt("hedef", HEDEF_KILIT); set(v) = p.edit().putInt("hedef", v).apply()
     var tema: Int get() = p.getInt("tema", 0); set(v) = p.edit().putInt("tema", v).apply()
     var uiTema: Int get() = p.getInt("ui", 0); set(v) = p.edit().putInt("ui", v).apply()
-    var aktif: Boolean get() = p.getBoolean("aktif", false); set(v) = p.edit().putBoolean("aktif", v).apply()
+    var aktif: Boolean get() = p.getBoolean("aktif", true); set(v) = p.edit().putBoolean("aktif", v).apply()
     var gIndex: Int get() = p.getInt("gi", -1); set(v) = p.edit().putInt("gi", v).apply()
     var sIndex: Int get() = p.getInt("si", -1); set(v) = p.edit().putInt("si", v).apply()
     var sahneSaati: Boolean get() = p.getBoolean("sahneSaati", true); set(v) = p.edit().putBoolean("sahneSaati", v).apply()
@@ -138,6 +146,8 @@ class Store(private val ctx: Context) {
         if (ilerlet || simdiki == null || !uygun(simdiki)) { val i = sec(sl, uygun, sozRastgele, sIndex); sIndex = if (i >= 0) i else sec(sl, { it.acik }, sozRastgele, sIndex) }
     }
     var uygulandi: Boolean get() = p.getBoolean("uygulandi", false); set(v) = p.edit().putBoolean("uygulandi", v).apply()
+    /** Kilit ekranı saatini ve saat başı değişimi canlı tutan ön plan servisi (Xiaomi'de varsayılan açık). */
+    var saatServisi: Boolean get() = p.getBoolean("saatServisi", Degistirici.xiaomi); set(v) = p.edit().putBoolean("saatServisi", v).apply()
     var parallaxGuc: Int get() = p.getInt("pGuc", 2); set(v) = p.edit().putInt("pGuc", v).apply()
     /** Parallax hareketi (telefon eğildikçe kayma). Kapalıyken sensör kullanılmaz, resim sabit durur. */
     var parallaxAcik: Boolean get() = p.getBoolean("pAcik", true); set(v) = p.edit().putBoolean("pAcik", v).apply()
@@ -752,7 +762,7 @@ object Degistirici {
     fun uygula(ctx: Context, ilerlet: Boolean = true) {
         val st = Store(ctx)
         val gl = st.gorseller(); val sl = st.sozler()
-        if (ilerlet) st.gIndex = st.sec(gl, { it.acik }, st.gorselRastgele, st.gIndex)
+        if (ilerlet) { st.gIndex = st.sec(gl, { it.acik }, st.gorselRastgele, st.gIndex); st.sonDegisim = System.currentTimeMillis() }
         st.sozSec(gl, sl, ilerlet)
         val (w, h) = ekranBoyu(ctx)
         // Sabit resimdeki saat ilerlemez: saat çizilmez (tarih çizilir). Canlı saat parallax modunda ve ekran koruyucuda.
@@ -806,7 +816,72 @@ object Degistirici {
 }
 
 class DegisimIsi(ctx: Context, p: WorkerParameters) : Worker(ctx, p) {
-    override fun doWork(): Result = runCatching { Degistirici.uygula(applicationContext) }.fold({ Result.success() }, { Result.retry() })
+    // Saat servisi çalışıyorsa değişimi o yapar; iş yalnızca yedek (servis kapalıysa ya da telefon servisi kapattıysa).
+    override fun doWork(): Result = runCatching {
+        val st = Store(applicationContext)
+        if (System.currentTimeMillis() - st.sonDegisim > st.aralikDk * 30_000L) Degistirici.uygula(applicationContext)
+        SaatServisi.guncelle(applicationContext)
+    }.fold({ Result.success() }, { Result.retry() })
+}
+
+/** Xiaomi/HyperOS kilit resmini canlı tutan ön plan servisi. Telefon canlı duvar kâğıdını kilitte göstermediği ve arka planı kapattığı için
+ *  saat/tarih kilit resmine basılıdır: ekran açılınca/kapanınca, gün değişince ve kilit ekranı açıkken her dakika yeniden basılır.
+ *  Otomatik değişim açıksa görsel ve söz de burada (saat başı) değişir; WorkManager yedek olarak kalır. */
+class SaatServisi : Service() {
+    private val is_ = Executors.newSingleThreadExecutor()
+    @Volatile private var sonDilim = -1L
+    private val alici = object : BroadcastReceiver() {
+        override fun onReceive(c: Context?, i: Intent?) { isle(i?.action) }
+    }
+    private fun isle(a: String?) {
+        val ctx = this
+        val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val kilitli = km?.isKeyguardLocked == true; val acik = pm?.isInteractive == true
+        is_.execute { runCatching {
+            val st = Store(ctx)
+            val kilitResim = Degistirici.kilitResimli(ctx) && st.hedef != Store.HEDEF_ANA
+            if (st.aktif) {
+                val dilim = System.currentTimeMillis() / (st.aralikDk.coerceAtLeast(1) * 60_000L)
+                if (sonDilim == -1L) sonDilim = dilim
+                else if (dilim != sonDilim) { sonDilim = dilim; Degistirici.uygula(ctx, true); if (kilitResim) Degistirici.kilideBas(ctx, true); return@runCatching }
+            }
+            if (!kilitResim) return@runCatching
+            val olay = a == Intent.ACTION_SCREEN_OFF || a == Intent.ACTION_SCREEN_ON || a == Intent.ACTION_DATE_CHANGED || a == Intent.ACTION_TIME_CHANGED || a == Intent.ACTION_TIMEZONE_CHANGED || a == null
+            if (olay || (a == Intent.ACTION_TIME_TICK && (kilitli && acik))) Degistirici.kilideBas(ctx, olay)
+        } }
+    }
+    override fun onCreate() {
+        super.onCreate()
+        val nm = getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= 26) nm?.createNotificationChannel(NotificationChannel(KANAL, "Kilit ekranı saati", NotificationManager.IMPORTANCE_MIN).apply { setShowBadge(false) })
+        val ac = android.app.PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), android.app.PendingIntent.FLAG_IMMUTABLE)
+        val n = Notification.Builder(this, KANAL).setSmallIcon(android.R.drawable.ic_lock_idle_alarm).setContentTitle("Atatürk Kilit")
+            .setContentText("Kilit ekranındaki saat, takvim ve söz güncel tutuluyor").setContentIntent(ac).setOngoing(true).build()
+        runCatching {
+            if (Build.VERSION.SDK_INT >= 34) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) else startForeground(1, n)
+        }
+        val f = IntentFilter().apply { listOf(Intent.ACTION_TIME_TICK, Intent.ACTION_SCREEN_ON, Intent.ACTION_SCREEN_OFF, Intent.ACTION_DATE_CHANGED, Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED).forEach { addAction(it) } }
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(alici, f, Context.RECEIVER_NOT_EXPORTED) else registerReceiver(alici, f)
+        isle(null)
+    }
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
+    override fun onBind(intent: Intent?): IBinder? = null
+    override fun onDestroy() { runCatching { unregisterReceiver(alici) }; is_.shutdown(); super.onDestroy() }
+    companion object {
+        private const val KANAL = "saat"
+        fun gerekli(ctx: Context): Boolean { val st = Store(ctx); return st.saatServisi && (st.aktif || Degistirici.kilitResimli(ctx)) }
+        /** Ayarlara göre servisi başlatır ya da durdurur. Arka plandan başlatma yasaksa sessizce geçer. */
+        fun guncelle(ctx: Context) {
+            val i = Intent(ctx, SaatServisi::class.java)
+            runCatching { if (gerekli(ctx)) { if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i) } else ctx.stopService(i) }
+        }
+    }
+}
+
+/** Telefon açılınca otomatik değişim yeniden zamanlanır ve saat servisi başlar. */
+class Acilis : BroadcastReceiver() {
+    override fun onReceive(c: Context, i: Intent) { runCatching { Degistirici.zamanla(c) }; SaatServisi.guncelle(c) }
 }
 
 /** Şarjdayken çalışan ekran koruyucu: saat ve söz her dakika yenilenir, görsel/söz saat başı değişir. */
@@ -1063,6 +1138,7 @@ class MainActivity : AppCompatActivity() {
         if (intent.getBooleanExtra("uygula", false)) { st.hedef = Store.HEDEF_IKISI
             Thread { runCatching { Degistirici.uygula(this, false) }; runOnUiThread { finish() } }.start(); return }
         if (intent.hasExtra("tamEkranTema")) { tamEkran(intent.getIntExtra("tamEkranTema", 0)); return }
+        runCatching { Degistirici.zamanla(this) }; SaatServisi.guncelle(this)
         kur()
     }
 
@@ -1181,6 +1257,18 @@ class MainActivity : AppCompatActivity() {
         val gl = st.gorseller(); st.gIndex = st.sec(gl, { it.acik }, st.gorselRastgele, st.gIndex)
         st.sozSec(gl, st.sozler(), true)
         runOnUiThread { if (sayfa == 0) onizle() }
+    }
+    /** Pil optimizasyonundan muafiyet ister; telefon reddederse uygulama ayarlarını açar. */
+    private fun pilAyari() {
+        val pm = getSystemService(POWER_SERVICE) as PowerManager
+        if (pm.isIgnoringBatteryOptimizations(packageName)) { Toast.makeText(this, "Pil kısıtlaması zaten kaldırılmış", Toast.LENGTH_SHORT).show(); return }
+        runCatching { startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))) }
+            .onFailure { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) }
+    }
+    /** Xiaomi'nin otomatik başlatma ekranı; yoksa uygulama ayarları. */
+    private fun otoBaslat() {
+        runCatching { startActivity(Intent().setComponent(ComponentName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"))) }
+            .onFailure { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) }
     }
     private fun uygula() = arka.execute {
         val ok = runCatching { Degistirici.uygula(this, false) }.isSuccess
@@ -1356,6 +1444,9 @@ class MainActivity : AppCompatActivity() {
         satir(g2, "🔒", "Kilit ekranında uygulama saati", anahtar(st.kilitSaati) { st.kilitSaati = it; yeniden() })
         satir(g2, "📱", "Kilit ekranına resim bas (Xiaomi / HyperOS)", anahtar(Degistirici.kilitResimli(this)) { v -> getSharedPreferences("kilit", MODE_PRIVATE).edit().putBoolean("kilitResmi", v).apply(); uygula() })
         satir(g2, "🕘", "Xiaomi düzeni: saat telefonda, takvim yanında", anahtar(st.xiaomiDuzen) { st.xiaomiDuzen = it; yeniden(); uygula() })
+        satir(g2, "⏰", "Saat ve takvim donmasın (bildirimde servis)", anahtar(st.saatServisi) { st.saatServisi = it; SaatServisi.guncelle(this) })
+        satir(g2, "🔋", "Pil kısıtlamasını kaldır (donmayı önler)", deger("")) { pilAyari() }
+        satir(g2, "🚀", "Otomatik başlatmaya izin ver (Xiaomi)", deger("")) { otoBaslat() }
         satir(g2, "🖼️", "Atatürk fotoğrafları tam ekran", anahtar(st.fotoTamEkran) { st.fotoTamEkran = it; yeniden() })
         satir(g2, "✅", "Yalnızca doğrulanmış sözler", anahtar(st.yalnizDogrulanmis) { st.yalnizDogrulanmis = it })
         satir(g2, "📖", "Kaynak satırını göster", anahtar(st.kaynakGoster) { st.kaynakGoster = it }, true)
