@@ -5,7 +5,7 @@ android {
     defaultConfig {
         applicationId = "com.bizozdenkiz.kilit"
         minSdk = 26; targetSdk = 35
-        versionCode = 100 + (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0); versionName = "1.1"
+        versionCode = 100 + (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0); versionName = "1.0"
     }
     // Sabit imza: her derleme aynı anahtarla imzalanır, telefondaki uygulama silinmeden güncellenebilir.
     signingConfigs { getByName("debug") { val f = file("sabit.keystore"); if (f.exists()) { storeFile = f; storePassword = "android"; keyAlias = "androiddebugkey"; keyPassword = "android" } } }
