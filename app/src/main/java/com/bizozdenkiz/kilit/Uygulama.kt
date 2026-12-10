@@ -1545,7 +1545,7 @@ class MainActivity : AppCompatActivity() {
         bolum("Diğer")
         val g3 = kart()
         satir(g3, "🌙", "Ekran koruyucu (şarjdayken)", deger("")) { runCatching { startActivity(Intent(Settings.ACTION_DREAM_SETTINGS)) } }
-        satir(g3, "ℹ️", "Sürüm", deger("1.1").apply { text = "1.1" }, true)
+        satir(g3, "ℹ️", "Sürüm", deger("1.0").apply { text = "v1.0 (derleme ${runCatching { packageManager.getPackageInfo(packageName, 0).versionCode - 100 }.getOrDefault(0)})" }, true)
         ekle(g3, 0)
     }
 
