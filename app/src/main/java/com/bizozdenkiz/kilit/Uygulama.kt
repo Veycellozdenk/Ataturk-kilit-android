@@ -275,15 +275,26 @@ object Cizici {
         val c = Canvas(bmp)
         c.drawRect(0f, 0f, w.toFloat(), h * .38f, Paint().apply { shader = LinearGradient(0f, 0f, 0f, h * .38f, 0x99000000.toInt(), 0, Shader.TileMode.CLAMP) })
         val k = Calendar.getInstance()
+        // Telefonun kendi saati: 0 ortada büyük (takvim onun altına), 1-2 sol üstte (takvim sağ üste). Ayarlar > Telefon saatinin yeri.
+        val orta = st.telSaat == 0
         if (Sahneler.bul(ctx, g?.uri) == null) {
-            val yh = h * .2f; val yw = minOf(w * .4f, yh * .92f)
-            saatGrubu(c, w, h, w * .94f - yw / 2f, h * .115f + yh / 2f) { yaprak(it, w * .94f - yw, h * .115f, yw, yh, st.tema, k, GUNLER[k.get(Calendar.DAY_OF_WEEK) - 1], true) }
+            val yh = h * (if (orta) .15f else .2f); val yw = minOf(w * .4f, yh * .92f)
+            val yx = if (orta) (w - yw) / 2f else w * .94f - yw; val yy = if (orta) h * .245f else h * .115f
+            saatGrubu(c, w, h, yx + yw / 2f, yy + yh / 2f) { yaprak(it, yx, yy, yw, yh, st.tema, k, GUNLER[k.get(Calendar.DAY_OF_WEEK) - 1], true) }
         }
         if (onizleme) {
             val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = h * .062f; typeface = Typeface.create("sans-serif-light", Typeface.NORMAL); setShadowLayer(h * .004f, 0f, 0f, 0x66000000) }
-            c.drawText("%02d:%02d".format(k.get(Calendar.HOUR_OF_DAY), k.get(Calendar.MINUTE)), w * .065f, h * .185f, p)
-            c.drawText("${k.get(Calendar.DAY_OF_MONTH)}/${k.get(Calendar.MONTH) + 1}", w * .065f, h * .255f, p)
-            p.textSize = h * .02f; p.alpha = 190; c.drawText("telefonun saati", w * .065f, h * .29f, p)
+            val saatYazi = "%02d:%02d".format(k.get(Calendar.HOUR_OF_DAY), k.get(Calendar.MINUTE))
+            if (orta) {
+                p.textAlign = Paint.Align.CENTER
+                p.textSize = h * .022f; c.drawText("${GUNLER[k.get(Calendar.DAY_OF_WEEK) - 1]}, ${k.get(Calendar.DAY_OF_MONTH)} ${AYLAR[k.get(Calendar.MONTH)]}", w / 2f, h * .105f, p)
+                p.textSize = h * .085f; p.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL); c.drawText(saatYazi, w / 2f, h * .215f, p)
+                p.textSize = h * .017f; p.alpha = 190; p.typeface = Typeface.DEFAULT; c.drawText("telefonun saati", w / 2f, h * .075f, p)
+            } else {
+                c.drawText(saatYazi, w * .065f, h * .185f, p)
+                c.drawText("${k.get(Calendar.DAY_OF_MONTH)}/${k.get(Calendar.MONTH) + 1}", w * .065f, h * .255f, p)
+                p.textSize = h * .02f; p.alpha = 190; c.drawText("telefonun saati", w * .065f, h * .29f, p)
+            }
         }
         return bmp
     }
@@ -1488,6 +1499,9 @@ class MainActivity : AppCompatActivity() {
         satir(g2, "🔒", "Kilit ekranında uygulama saati", anahtar(st.kilitSaati) { st.kilitSaati = it; yeniden() })
         satir(g2, "📱", "Kilit ekranına resim bas (Xiaomi / HyperOS)", anahtar(Degistirici.kilitResimli(this)) { v -> getSharedPreferences("kilit", MODE_PRIVATE).edit().putBoolean("kilitResmi", v).apply(); uygula() })
         satir(g2, "🕘", "Xiaomi düzeni: saat telefonda, takvim yanında", anahtar(st.xiaomiDuzen) { st.xiaomiDuzen = it; yeniden(); uygula() })
+        val telAd = listOf("Ortada büyük", "Sol üstte küçük", "Sol üstte dikey (saat, tarih, hava)")
+        satir(g2, "📍", "Telefon saatinin yeri (kilit ekranı)", deger(telAd[st.telSaat.coerceIn(0, 2)])) {
+            secDialog("Telefonunuzun kilit ekranı saati nerede?", telAd, st.telSaat.coerceIn(0, 2)) { st.telSaat = it; yeniden(); uygula(); yenile() } }
         satir(g2, "⏰", "Saat ve takvim donmasın (bildirimde servis)", anahtar(st.saatServisi) { st.saatServisi = it; SaatServisi.guncelle(this) })
         satir(g2, "🔋", "Pil kısıtlamasını kaldır (donmayı önler)", deger("")) { pilAyari() }
         satir(g2, "🚀", "Otomatik başlatmaya izin ver (Xiaomi)", deger("")) { otoBaslat() }
