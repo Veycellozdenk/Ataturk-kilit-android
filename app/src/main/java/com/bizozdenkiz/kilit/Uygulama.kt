@@ -842,6 +842,7 @@ object Degistirici {
     }
 
     fun zamanla(ctx: Context) {
+        runCatching { alarmKur(ctx) }
         val st = Store(ctx)
         val wmgr = WorkManager.getInstance(ctx)
         if (!st.aktif) { wmgr.cancelUniqueWork(IS); return }
@@ -854,13 +855,26 @@ object Degistirici {
         wmgr.enqueueUniquePeriodicWork(IS, ExistingPeriodicWorkPolicy.UPDATE, is_)
     }
     private const val IS = "saatlik_degisim"
+    /** Değişim aralığının yeni dilimine girildiyse (ör. yeni bir saat başladıysa) true. */
+    fun degisimZamani(st: Store): Boolean { val p = st.aralikDk.coerceAtLeast(1) * 60_000L; return System.currentTimeMillis() / p != st.sonDegisim / p }
+    const val DEGIS = "com.bizozdenkiz.kilit.DEGIS"
+    /** Bir sonraki değişim anına alarm kurar: telefon uykudayken de uyanıp görseli ve sözü değiştirir (servis kapatılsa bile). */
+    fun alarmKur(ctx: Context) {
+        val am = ctx.getSystemService(Context.ALARM_SERVICE) as? android.app.AlarmManager ?: return
+        val pi = android.app.PendingIntent.getBroadcast(ctx, 7, Intent(ctx, Acilis::class.java).setAction(DEGIS), android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
+        val st = Store(ctx)
+        if (!st.aktif) { am.cancel(pi); return }
+        val p = st.aralikDk.coerceAtLeast(1) * 60_000L
+        runCatching { am.setAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, (System.currentTimeMillis() / p + 1) * p + 5_000L, pi) }
+    }
 }
 
 class DegisimIsi(ctx: Context, p: WorkerParameters) : Worker(ctx, p) {
     // Saat servisi çalışıyorsa değişimi o yapar; iş yalnızca yedek (servis kapalıysa ya da telefon servisi kapattıysa).
     override fun doWork(): Result = runCatching {
         val st = Store(applicationContext)
-        if (System.currentTimeMillis() - st.sonDegisim > st.aralikDk * 30_000L) Degistirici.uygula(applicationContext)
+        if (st.aktif && Degistirici.degisimZamani(st)) { Degistirici.uygula(applicationContext); if (Degistirici.kilitResimli(applicationContext) && st.hedef != Store.HEDEF_ANA) Degistirici.kilideBas(applicationContext, true) }
+        runCatching { Degistirici.alarmKur(applicationContext) }
         SaatServisi.guncelle(applicationContext)
     }.fold({ Result.success() }, { Result.retry() })
 }
@@ -883,9 +897,8 @@ class SaatServisi : Service() {
             val st = Store(ctx)
             val kilitResim = Degistirici.kilitResimli(ctx) && st.hedef != Store.HEDEF_ANA
             if (st.aktif) {
-                val dilim = System.currentTimeMillis() / (st.aralikDk.coerceAtLeast(1) * 60_000L)
-                if (sonDilim == -1L) sonDilim = dilim
-                else if (dilim != sonDilim) { sonDilim = dilim; Degistirici.uygula(ctx, true); if (kilitResim) Degistirici.kilideBas(ctx, true); return@runCatching }
+                // Son değişim zamanı kalıcı (ayarlarda): telefon servisi kapatıp yeniden başlatsa da saat başı değişim kaçmaz.
+                if (Degistirici.degisimZamani(st)) { Degistirici.uygula(ctx, true); if (kilitResim) Degistirici.kilideBas(ctx, true); return@runCatching }
             }
             if (!kilitResim) return@runCatching
             val olay = a == Intent.ACTION_SCREEN_OFF || a == Intent.ACTION_SCREEN_ON || a == Intent.ACTION_DATE_CHANGED || a == Intent.ACTION_TIME_CHANGED || a == Intent.ACTION_TIMEZONE_CHANGED || a == null
@@ -905,6 +918,7 @@ class SaatServisi : Service() {
         val f = IntentFilter().apply { listOf(Intent.ACTION_TIME_TICK, Intent.ACTION_SCREEN_ON, Intent.ACTION_SCREEN_OFF, Intent.ACTION_DATE_CHANGED, Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED).forEach { addAction(it) } }
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(alici, f, Context.RECEIVER_NOT_EXPORTED) else registerReceiver(alici, f)
         isle(null)
+        runCatching { Degistirici.alarmKur(this) }
     }
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
     override fun onBind(intent: Intent?): IBinder? = null
@@ -922,7 +936,17 @@ class SaatServisi : Service() {
 
 /** Telefon açılınca otomatik değişim yeniden zamanlanır ve saat servisi başlar. */
 class Acilis : BroadcastReceiver() {
-    override fun onReceive(c: Context, i: Intent) { runCatching { Degistirici.zamanla(c) }; SaatServisi.guncelle(c) }
+    override fun onReceive(c: Context, i: Intent) {
+        if (i.action == Degistirici.DEGIS) {
+            val pr = goAsync()
+            Thread {
+                runCatching { val st = Store(c); if (st.aktif && Degistirici.degisimZamani(st)) { Degistirici.uygula(c, true); if (Degistirici.kilitResimli(c) && st.hedef != Store.HEDEF_ANA) Degistirici.kilideBas(c, true) } }
+                runCatching { Degistirici.alarmKur(c) }; runCatching { SaatServisi.guncelle(c) }; pr.finish()
+            }.start()
+            return
+        }
+        runCatching { Degistirici.zamanla(c) }; SaatServisi.guncelle(c)
+    }
 }
 
 /** Şarjdayken çalışan ekran koruyucu: saat ve söz her dakika yenilenir, görsel/söz saat başı değişir. */
@@ -1183,6 +1207,7 @@ class MainActivity : AppCompatActivity() {
         if (intent.getBooleanExtra("statikDuvar", false)) runCatching { val bb = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF203040.toInt()) }; WallpaperManager.getInstance(this).setBitmap(bb, null, true, WallpaperManager.FLAG_SYSTEM) }
         if (intent.hasExtra("kilitResmi")) getSharedPreferences("kilit", MODE_PRIVATE).edit().putBoolean("kilitResmi", intent.getBooleanExtra("kilitResmi", false)).commit()
         if (intent.hasExtra("telSaat")) st.telSaat = intent.getIntExtra("telSaat", 0)
+        if (intent.getBooleanExtra("eskiDegisim", false)) st.sonDegisim = 1L // test: son değişim çok eski (servis yeniden başlamış gibi)
         if (intent.hasExtra("saatBoyut")) st.saatBoyut = intent.getIntExtra("saatBoyut", 2)
         if (intent.getBooleanExtra("uygula", false)) { st.hedef = Store.HEDEF_IKISI
             Thread { runCatching { Degistirici.uygula(this, false) }; runOnUiThread { finish() } }.start(); return }
