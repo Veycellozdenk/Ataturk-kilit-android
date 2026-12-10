@@ -7,7 +7,7 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[apk]')
     runs-on: ubuntu-latest
     outputs:
-      etiket: v1.1.${{ github.run_number }}
+      etiket: v1.0.${{ github.run_number }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -21,8 +21,8 @@ jobs:
         with: { name: ataturk-kilit-apk, path: AtaturkKilit.apk }
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.1.${{ github.run_number }}
-          name: Atatürk Kilit v1.1.${{ github.run_number }}
+          tag_name: v1.0.${{ github.run_number }}
+          name: Atatürk Kilit v1.0 (derleme ${{ github.run_number }})
           files: AtaturkKilit.apk
   ekran:
     needs: build
