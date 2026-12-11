@@ -1161,7 +1161,7 @@ class MainActivity : AppCompatActivity() {
         if (st.parallaxAcik) (sm?.getDefaultSensor(Sensor.TYPE_GRAVITY) ?: sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER))?.let { sm?.registerListener(dinleyici, it, SensorManager.SENSOR_DELAY_GAME) }
         // Saat isteniyor ama canlı duvar kâğıdımız kurulu değilse kilit ekranında saat görünmez: her açılışta bir kez hatırlat.
         val canli = runCatching { WallpaperManager.getInstance(this).wallpaperInfo?.packageName == packageName }.getOrDefault(false)
-        if (!canliSoruldu && !canli && st.saatStili != Store.SAAT_YOK && !intent.hasExtra("tamEkranTema") && !intent.hasExtra("secGorsel") && !intent.hasExtra("sayfa") && !intent.hasExtra("uiTema") && !intent.hasExtra("kilitSaati")) {
+        if (!canliSoruldu && !canli && !Degistirici.kilitResimli(this) && st.saatStili != Store.SAAT_YOK && !intent.hasExtra("tamEkranTema") && !intent.hasExtra("secGorsel") && !intent.hasExtra("sayfa") && !intent.hasExtra("uiTema") && !intent.hasExtra("kilitSaati")) {
             canliSoruldu = true
             AlertDialog.Builder(this).setTitle("Kilit ekranında saat görünmüyor")
                 .setMessage("Saat ve takvim kartları ile dönen ibreler yalnızca canlı duvar kâğıdında çizilir. Şu an telefonda sabit resim var.\n\nKurulum ekranında \"Ana ekran ve kilit ekranı\" seçin.")
