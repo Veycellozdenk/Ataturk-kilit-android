@@ -807,7 +807,9 @@ object Degistirici {
         st.sozSec(gl, sl, ilerlet)
         val (w, h) = ekranBoyu(ctx)
         // Sabit resimdeki saat ilerlemez: saat çizilmez (tarih çizilir). Canlı saat parallax modunda ve ekran koruyucuda.
-        val bmp = Cizici.ciz(ctx, w, h, gl.getOrNull(st.gIndex), sl.getOrNull(st.sIndex), st, saatCiz = false)
+        // Xiaomi kilit resmi düzeninde ana ve kilit ekranına da önizlemedeki çizim basılır (eski kartlı yerleşim değil).
+        val bmp = if (kilitResimli(ctx) && st.xiaomiDuzen) Cizici.xiaomiKilit(ctx, w, h, gl.getOrNull(st.gIndex), sl.getOrNull(st.sIndex), st, false)
+            else Cizici.ciz(ctx, w, h, gl.getOrNull(st.gIndex), sl.getOrNull(st.sIndex), st, saatCiz = false)
         val wm = WallpaperManager.getInstance(ctx)
         val bayrak = when (st.hedef) { Store.HEDEF_ANA -> WallpaperManager.FLAG_SYSTEM; Store.HEDEF_IKISI -> WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK; else -> WallpaperManager.FLAG_LOCK }
         // Parallax canlı duvar kâğıdımız açıksa ana ekranı o kendisi çizer; yalnızca kilit ekranına resim basılır.
@@ -1271,7 +1273,7 @@ class MainActivity : AppCompatActivity() {
         val (ew, eh) = ekranBoyu(this)
         val oh = minOf((px(230) * eh / ew.toFloat()).toInt(), maxOf(px(280), resources.displayMetrics.heightPixels - px(480))); val ow = (oh * ew / eh.toFloat()).toInt()
         val cerceve = FrameLayout(this).apply { background = sekil(Color.BLACK, 30, t.cerceve); setPadding(px(6), px(6), px(6), px(6))
-            setOnClickListener { startActivity(Intent(this@MainActivity, MainActivity::class.java).putExtra("tamEkranTema", st.tema)) }
+            setOnClickListener { startActivity(Intent(this@MainActivity, MainActivity::class.java).putExtra("tamEkranTema", st.tema).putExtra("onizleme", true)) }
             setOnLongClickListener { st.gorseller().getOrNull(st.gIndex)?.let { duzenleyici(it) }; true } }
         val ic = FrameLayout(this); yuvarlat(ic, 24)
         val arkaIv = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_XY }
@@ -1741,7 +1743,11 @@ class MainActivity : AppCompatActivity() {
         val gi = intent.getIntExtra("gorsel", st.gIndex).let { if (it in gl.indices) it else 0 }
         val si = intent.getIntExtra("soz", st.sIndex).let { if (it in sl.indices) it else 0 }
         val tm = tema.coerceIn(0, Cizici.TEMA_ADLARI.size - 1)
-        arka.execute { val b = Cizici.ciz(this, dm.widthPixels, dm.heightPixels, gl.getOrNull(gi), sl.getOrNull(si), st, temaOver = tm, saatOver = intent.getIntExtra("saat", -1))
+        // Önizlemeye dokunulunca açılan tam ekran, önizleme ve kilit ekranıyla aynı çizimi kullanır.
+        val onz = intent.getBooleanExtra("onizleme", false)
+        arka.execute { val b = if (onz && Degistirici.kilitResimli(this) && st.xiaomiDuzen) { val (ew, eh) = ekranBoyu(this); Cizici.xiaomiKilit(this, ew, eh, gl.getOrNull(gi), sl.getOrNull(si), st, true) }
+            else if (onz) Cizici.ciz(this, dm.widthPixels, dm.heightPixels, gl.getOrNull(gi), sl.getOrNull(si), st)
+            else Cizici.ciz(this, dm.widthPixels, dm.heightPixels, gl.getOrNull(gi), sl.getOrNull(si), st, temaOver = tm, saatOver = intent.getIntExtra("saat", -1))
             runOnUiThread { iv.setImageBitmap(b) } }
     }
 
