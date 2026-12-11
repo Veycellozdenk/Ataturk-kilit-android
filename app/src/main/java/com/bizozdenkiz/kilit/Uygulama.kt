@@ -599,13 +599,16 @@ object Cizici {
     val ogeKatmani = ThreadLocal<Map<String, Canvas>?>()
     val ogeMerkezi = ThreadLocal<MutableMap<String, FloatArray>?>()
     private val serbestT = ThreadLocal<Map<String, FloatArray>?>()
+    /** Parallax için: doluysa saat/takvim ve söz bu ayrı (aynı boyutlu) katmana, kullanıcının yerleşimiyle çizilir; arka plan ayrıca kaydırılır. */
+    val ogeUst = ThreadLocal<Canvas?>()
     /** Öğeyi çizer; kullanıcı elle taşıdıysa/boyutlandırdıysa (bx, by) varsayılan merkezi kayıtlı yere ve boya taşınır. Önizleme, kilit ve parallax hep bu yoldan çizer. */
     private fun oge(ad: String, c: Canvas, bx: Float, by: Float, ciz: (Canvas) -> Unit) {
         val k = ogeKatmani.get()
         if (k != null) { val kc = k[ad]; if (kc != null) { ogeMerkezi.get()?.put(ad, floatArrayOf(bx, by)); ciz(kc); return } }
         val sb = serbestT.get()?.get(ad)
-        if (sb == null) { ciz(c); return }
-        c.save(); c.translate(sb[0] * c.width, sb[1] * c.height); c.scale(sb[2], sb[2]); c.translate(-bx, -by); ciz(c); c.restore()
+        val hc = ogeUst.get() ?: c
+        if (sb == null) { ciz(hc); return }
+        hc.save(); hc.translate(sb[0] * hc.width, sb[1] * hc.height); hc.scale(sb[2], sb[2]); hc.translate(-bx, -by); ciz(hc); hc.restore()
     }
     private fun saatGrubu(c: Canvas, w: Int, h: Int, bx: Float, by: Float, ciz: (Canvas) -> Unit) = oge("saat", c, bx, by, ciz)
 
@@ -1081,11 +1084,20 @@ class ParallaxDuvar : WallpaperService() {
                     hareket = st.parallaxAcik
                     // Xiaomi düzeni: ana ekran da önizleme ve kilit ekranıyla birebir aynı çizilir (aynı xiaomiKilit kodu).
                     val xd = Degistirici.kilitResimli(ctx) && st.xiaomiDuzen
-                    val k = if (hareket && !xd) 1f + .04f * st.parallaxGuc.coerceIn(1, 3) else 1f
+                    val k = if (hareket) 1f + .04f * st.parallaxGuc.coerceIn(1, 3) else 1f
                     val kilitli = kilitModu || (ctx.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager)?.isKeyguardLocked == true
                     val saatli = !kilitli || st.kilitSaati
-                    val a = if (xd) Cizici.xiaomiKilit(ctx, ww, hh, g, s, st, false) else Cizici.ciz(ctx, (ww * k).toInt(), (hh * k).toInt(), g, s, st, saatCiz = saatli, katman = 1, ibre = true, kilit = kilitli)
-                    val u = if (xd) Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888) else Cizici.ciz(ctx, ww, hh, g, s, st, saatCiz = saatli, katman = 2, kilit = kilitli)
+                    val a: Bitmap; val u: Bitmap
+                    if (xd) {
+                        // Önizlemeyle aynı çizim; takvim ve söz üst katmanda sabit kalır, fotoğraf telefon eğildikçe kayar.
+                        u = Bitmap.createBitmap(ww, hh, Bitmap.Config.ARGB_8888)
+                        Cizici.ogeUst.set(Canvas(u))
+                        val tam = try { Cizici.xiaomiKilit(ctx, ww, hh, g, s, st, false) } finally { Cizici.ogeUst.set(null) }
+                        a = if (k > 1f) Bitmap.createScaledBitmap(tam, (ww * k).toInt(), (hh * k).toInt(), true).also { if (it !== tam) tam.recycle() } else tam
+                    } else {
+                        a = Cizici.ciz(ctx, (ww * k).toInt(), (hh * k).toInt(), g, s, st, saatCiz = saatli, katman = 1, ibre = true, kilit = kilitli)
+                        u = Cizici.ciz(ctx, ww, hh, g, s, st, saatCiz = saatli, katman = 2, kilit = kilitli)
+                    }
                     h.post { if (!hareket) { gx = 0f; gy = 0f }; arkaB = a; ustB = u; ciz() }
                 }
             }
@@ -1355,15 +1367,10 @@ class MainActivity : AppCompatActivity() {
         val canli = runCatching { WallpaperManager.getInstance(this).wallpaperInfo?.packageName == packageName }.getOrDefault(false)
         val saatIstendi = sahneMi || st.saatStili != Store.SAAT_YOK
         runOnUiThread {
-            if (ok && saatIstendi && !canli) AlertDialog.Builder(this).setTitle("Saat için canlı duvar kâğıdı gerekli")
+            if (ok && saatIstendi && !canli && !Degistirici.kilitResimli(this)) AlertDialog.Builder(this).setTitle("Saat için canlı duvar kâğıdı gerekli")
                 .setMessage("Resim uygulandı, ancak sabit resim dakikada bir yenilenemediği için üzerine saat ve ibre çizilmez.\n\nKilit ekranında ve ana ekranda çalışan saat (dijital, analog, sahne ibreleri) için canlı duvar kâğıdını kurun.")
                 .setPositiveButton("Canlı saati kur") { _, _ -> parallaxKur() }.setNegativeButton("Sonra", null).show()
-            else if (ok && Degistirici.xiaomi && !getSharedPreferences("kilit", MODE_PRIVATE).getBoolean("glanceUyari", false)) {
-                getSharedPreferences("kilit", MODE_PRIVATE).edit().putBoolean("glanceUyari", true).apply()
-                AlertDialog.Builder(this).setTitle("Duvar kâğıdı uygulandı")
-                    .setMessage("Xiaomi telefonlarda kilit ekranında haber/fotoğraf döngüsü (Glance veya \"Kilit ekranı duvar kâğıdı döngüsü\") açıksa bu resmin yerine kendi resimlerini gösterir. Kilit ekranında görünmüyorsa Ayarlar > Kilit ekranı bölümünden bu döngüyü kapatın.")
-                    .setPositiveButton("Tamam", null).show()
-            } else Toast.makeText(this, if (ok) "Duvar kâğıdı uygulandı" else "Uygulanamadı", Toast.LENGTH_SHORT).show()
+            else Toast.makeText(this, if (ok) "Duvar kâğıdı uygulandı" else "Uygulanamadı", Toast.LENGTH_SHORT).show()
         }
     }
     private fun hizli(i: Int) { when (i) { 0 -> gorselSec.launch(arrayOf("image/*")); 1 -> sozEkle(); 2 -> runCatching { startActivity(Intent(Settings.ACTION_DREAM_SETTINGS)) }; else -> sonraki() } }
@@ -1719,6 +1726,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun parallaxKur() {
+        val canli = runCatching { WallpaperManager.getInstance(this).wallpaperInfo?.packageName == packageName }.getOrDefault(false)
+        if (canli) { Toast.makeText(this, "Parallax zaten açık", Toast.LENGTH_SHORT).show(); return }
+        val pr = getSharedPreferences("kilit", MODE_PRIVATE)
+        val ac = { val i = Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).putExtra(WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT, ComponentName(this, ParallaxDuvar::class.java))
+            runCatching { startActivity(i) }.onFailure { runCatching { startActivity(Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER)) } } }
+        // Bilgi penceresi yalnızca ilk seferde; sonra doğrudan kurulum ekranı açılır.
+        if (pr.getBoolean("parallaxBilgi", false)) { ac(); return }
+        pr.edit().putBoolean("parallaxBilgi", true).apply()
         AlertDialog.Builder(this).setTitle("Parallax canlı duvar kâğıdı")
             .setMessage("Telefonu eğdikçe arka plan hafifçe kayar; saat, tarih ve söz önde kalır.\n\nPil: hareket sensörü yalnızca ekran açıkken çalışır, ekran kapanınca durur. Yine de normal duvar kâğıdına göre biraz daha fazla pil kullanır.\n\nAçılan ekranda “Duvar kâğıdı olarak ayarla” deyin. Bazı telefonlar canlı duvar kâğıdını yalnızca ana ekrana uygulayabilir; kilit ekranı o durumda saatlik resimle devam eder.")
             .setNegativeButton("Vazgeç", null)
