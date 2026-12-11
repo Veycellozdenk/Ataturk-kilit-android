@@ -1603,9 +1603,21 @@ class MainActivity : AppCompatActivity() {
         val kayitli = mapOf("saat" to st.serbest(g.id), "soz" to st.serbestSoz(g.id))
         val kr = st.kirp(g.id)?.copyOf() ?: floatArrayOf(1f, .5f, .5f)
         var kaynak: Bitmap? = null
+        // Seçili öğe kesik çizgili çerçeveyle gösterilir; dokunulan nokta hangi öğenin (takvim/saat ya da söz) içindeyse o seçilir.
+        val kutu = HashMap<String, RectF>()
+        val cizgi = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = px(2).toFloat(); color = Color.WHITE
+            pathEffect = android.graphics.DashPathEffect(floatArrayOf(px(7).toFloat(), px(5).toFloat()), 0f); setShadowLayer(px(2).toFloat(), 0f, 0f, Color.BLACK) }
+        val secRect = RectF()
+        val cerceveV = object : View(this) { override fun onDraw(cv: Canvas) { if (mod == 0 && !secRect.isEmpty) cv.drawRoundRect(secRect, px(6).toFloat(), px(6).toFloat(), cizgi) } }
+        cerceveV.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+        alan.addView(cerceveV, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        fun ekranKutu(a: String): RectF? { val k = kutu[a] ?: return null; val m = merkez[a] ?: return null; val p = konum[a] ?: return null
+            val cx = p[0] * bw; val cy = p[1] * bh; val s = p[2]
+            return RectF((cx + (k.left - m[0]) * s) * oran, (cy + (k.top - m[1]) * s) * oran, (cx + (k.right - m[0]) * s) * oran, (cy + (k.bottom - m[1]) * s) * oran) }
+        fun cerceveGuncelle() { secRect.set(ekranKutu(secili)?.apply { inset(-px(5).toFloat(), -px(5).toFloat()) } ?: RectF()); cerceveV.invalidate() }
         fun goster(ad: String) { val iv = ivler[ad] ?: return; val m = merkez[ad] ?: return; val p = konum[ad] ?: return
             iv.pivotX = m[0] * oran; iv.pivotY = m[1] * oran
-            iv.translationX = (p[0] * bw - m[0]) * oran; iv.translationY = (p[1] * bh - m[1]) * oran; iv.scaleX = p[2]; iv.scaleY = p[2] }
+            iv.translationX = (p[0] * bw - m[0]) * oran; iv.translationY = (p[1] * bh - m[1]) * oran; iv.scaleX = p[2]; iv.scaleY = p[2]; if (ad == secili) cerceveGuncelle() }
         fun fotoGoster() { val b = kaynak ?: return
             val taban = max(vw / b.width.toFloat(), vh / b.height.toFloat()) * kr[0]; val dw = b.width * taban; val dh = b.height * taban
             val ox = (vw / 2f - kr[1] * dw).coerceIn(vw - dw, 0f); val oy = (vh / 2f - kr[2] * dh).coerceIn(vh - dh, 0f)
@@ -1615,7 +1627,8 @@ class MainActivity : AppCompatActivity() {
             fotoIv.visibility = if (m == 1) View.VISIBLE else View.GONE
             adlar.forEach { a -> ivler[a]?.alpha = if (m == 0) 1f else .45f }
             ipucu.text = if (m == 1) "Fotoğrafı parmakla kaydır, iki parmakla yakınlaştır" else if (merkez.isEmpty()) "Bu görünümde taşınacak öğe yok"
-                else "Takvimi/saati ya da sözü parmakla sürükle, iki parmakla büyüt ya da küçült" }
+                else "Takvime/saate ya da söze dokunun (çerçevelenir) ve sürükleyin · iki parmakla boyutlandırın"
+            cerceveV.invalidate() }
         arka.execute {
             val ss = st.sozler().getOrNull(st.sIndex)
             fun dene(saatli: Boolean): Triple<Bitmap?, Map<String, Bitmap>, Map<String, FloatArray>> {
@@ -1627,10 +1640,17 @@ class MainActivity : AppCompatActivity() {
                 Cizici.ogeKatmani.set(null); Cizici.ogeMerkezi.set(null)
                 return Triple(b, bl, mm)
             }
+            fun doluKutu(b: Bitmap): RectF? { val w = b.width; val h = b.height; val pp = IntArray(w * h); b.getPixels(pp, 0, w, 0, 0, w, h)
+                var l = w; var t = h; var rr = -1; var bb = -1
+                for (y in 0 until h step 2) { val o = y * w; for (x in 0 until w step 2) if ((pp[o + x] ushr 24) > 24) { if (x < l) l = x; if (x > rr) rr = x; if (y < t) t = y; if (y > bb) bb = y } }
+                return if (rr < 0) null else RectF(l.toFloat(), t.toFloat(), (rr + 2).toFloat(), (bb + 2).toFloat()) }
             var r = dene(st.kilitSaati); if ("saat" !in r.third) r = dene(true)
+            val kutular = r.second.mapValues { (_, b) -> doluKutu(b) }
             if (benim) kaynak = Cizici.yukle(this, g.uri!!, bw, bh)
             runOnUiThread {
                 arkaIv.setImageBitmap(r.first)
+                kutular.forEach { (a, k) -> if (k != null) kutu[a] = k }
+                if ("soz" in r.third && "saat" !in r.third) secili = "soz"
                 r.third.forEach { (a, m) -> merkez[a] = m; konum[a] = kayitli[a]?.copyOf() ?: floatArrayOf(m[0] / bw, m[1] / bh, 1f)
                     ivler[a]?.apply { setImageBitmap(r.second[a]); visibility = View.VISIBLE }; goster(a) }
                 kaynak?.let { fotoIv.setImageBitmap(it) }
@@ -1648,7 +1668,10 @@ class MainActivity : AppCompatActivity() {
             when (e.actionMasked) {
                 android.view.MotionEvent.ACTION_DOWN -> { sonX = e.x; sonY = e.y; tek = true
                     // Parmağa en yakın öğe seçilir (takvim/saat ya da söz)
-                    if (mod == 0) secili = konum.minByOrNull { (_, p) -> val dx = p[0] * vw - e.x; val dy = p[1] * vh - e.y; dx * dx + dy * dy }?.key ?: secili }
+                    if (mod == 0) {
+                        val icinde = konum.keys.mapNotNull { a -> ekranKutu(a)?.let { k -> if (RectF(k).apply { inset(-px(14).toFloat(), -px(14).toFloat()) }.contains(e.x, e.y)) a to k.width() * k.height() else null } }.minByOrNull { it.second }?.first
+                        secili = icinde ?: konum.minByOrNull { (_, p) -> val dx = p[0] * vw - e.x; val dy = p[1] * vh - e.y; dx * dx + dy * dy }?.key ?: secili
+                        cerceveGuncelle() } }
                 android.view.MotionEvent.ACTION_POINTER_DOWN -> tek = false
                 android.view.MotionEvent.ACTION_MOVE -> if (tek && e.pointerCount == 1 && !olcekDet.isInProgress) {
                     val dx = e.x - sonX; val dy = e.y - sonY; sonX = e.x; sonY = e.y
