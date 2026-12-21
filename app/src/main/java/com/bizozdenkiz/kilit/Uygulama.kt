@@ -297,8 +297,10 @@ object Cizici {
         // Telefonun kendi saati: 0 ortada büyük (takvim onun altına), 1-2 sol üstte (takvim sağ üste). Ayarlar > Telefon saatinin yeri.
         val orta = st.telSaat == 0
         if (Sahneler.bul(ctx, g?.uri) == null) {
-            val yh = h * (if (orta) .15f else .2f); val yw = minOf(w * .4f, yh * .92f)
-            val yx = if (orta) (w - yw) / 2f else w * .94f - yw; val yy = if (orta) h * .245f else h * .115f
+            var yh = h * (if (orta) .15f else .2f); var yw = minOf(w * .4f, yh * .92f)
+            var yx = if (orta) (w - yw) / 2f else w * .94f - yw; var yy = if (orta) h * .245f else h * .115f
+            // Hazır Atatürk fotoğrafı ekranı tam kaplar: takvim başa binmeyecek boş yere (ortada, sağ/sol üstte ya da sözün yanında) konur.
+            if (orta && Ataturk.bul(ctx, g?.uri) != null) xiaomiGeo(ctx, w, h, g!!.uri!!)?.let { x -> yx = x[4]; yy = x[5]; yw = x[6]; yh = x[7] }
             saatGrubu(c, w, h, yx + yw / 2f, yy + yh / 2f) { yaprak(it, yx, yy, yw, yh, st.tema, k, GUNLER[k.get(Calendar.DAY_OF_WEEK) - 1], true) }
         }
         if (onizleme) {
@@ -440,6 +442,33 @@ object Cizici {
     }
 
     private val planlar = HashMap<String, FloatArray>()
+    private val xGeo = HashMap<String, FloatArray>()
+
+    /** Xiaomi düzeni (telefon saati ortada), hazır fotoğraf: fotoğraf ekranı tam kaplar; takvim ve söz başın dışındaki yere konur.
+     *  Dönüş: [ox, oy, dw, dh, takvimX, takvimY, takvimG, takvimY_boy, sozUst, sozAlt, sozX0, sozX1] (piksel). */
+    fun xiaomiGeo(ctx: Context, w: Int, h: Int, uri: String): FloatArray? {
+        val anahtar = "$uri|$w|$h"
+        synchronized(xGeo) { xGeo[anahtar]?.let { return it } }
+        val b = yukle(ctx, uri, w, h) ?: return null
+        val f = hazirYuz(ctx, uri) ?: yuz(b, uri) ?: TAHMINI_YUZ
+        val olcek = max(w / b.width.toFloat(), h / b.height.toFloat())
+        val dw = b.width * olcek; val dh = b.height * olcek
+        val ox = (w * .5f - f.centerX() * dw).coerceIn(w - dw, 0f)
+        val oy = (h * .30f - f.top * dh).coerceIn(h - dh, 0f)
+        val bas = RectF(ox + f.left * dw, oy + f.top * dh, ox + f.right * dw, oy + f.bottom * dh)
+        val pay = h * .012f
+        fun carpar(r: RectF) = RectF.intersects(RectF(r.left - pay, r.top - pay, r.right + pay, r.bottom + pay), bas)
+        val yh = h * .15f; val yw = minOf(w * .4f, yh * .92f); val yh2 = h * .11f; val yw2 = yh2 * .92f
+        val adaylar = listOf(RectF((w - yw) / 2f, h * .245f, (w + yw) / 2f, h * .245f + yh),
+            RectF(w * .95f - yw2, h * .235f, w * .95f, h * .235f + yh2), RectF(w * .05f, h * .235f, w * .05f + yw2, h * .235f + yh2))
+        val sozUst = (bas.bottom + h * .015f).coerceIn(h * .58f, h * .74f); val sozAlt = h * .89f
+        val ust = adaylar.firstOrNull { !carpar(it) }
+        val sonuc = if (ust != null) floatArrayOf(ox, oy, dw, dh, ust.left, ust.top, ust.width(), ust.height(), sozUst, sozAlt, w * .07f, w * .93f)
+        else { val th = minOf(yh2, sozAlt - sozUst - h * .01f); val tw = th * .92f
+            floatArrayOf(ox, oy, dw, dh, w * .05f, sozUst + (sozAlt - sozUst - th) / 2f, tw, th, sozUst, sozAlt, w * .05f + tw + w * .03f, w * .95f) }
+        synchronized(xGeo) { xGeo[anahtar] = sonuc }
+        return sonuc
+    }
     private val TAHMINI_YUZ = RectF(.25f, .05f, .75f, .45f)
     @Volatile private var yuzTablo: Map<String, RectF>? = null
     /** Hazır Atatürk görsellerinde baş kutusu elle ölçülüp assets/ataturk/yuzler.tsv'de tutulur (yüz tanıma yandan/kalpaklı portrelerde yanılıyor). */
@@ -489,6 +518,11 @@ object Cizici {
     /** Tam ekran Atatürk fotoğrafı: yüz, telefon saati ile kartlar arasındaki boş banda gelir; sığmazsa fotoğraf küçülür, kenarlar fotoğrafın yumuşak bulanık hâliyle dolar. */
     private fun fotoTam(ctx: Context, c: Canvas, w: Int, h: Int, uri: String, st: Store, stil: Int, ust: Boolean) {
         val b = yukle(ctx, uri, w, h) ?: run { c.drawColor(0xFF1A1410.toInt()); return }
+        if (stil == Store.SAAT_YOK && st.telSaat == 0) xiaomiGeo(ctx, w, h, uri)?.let { x ->
+            c.drawBitmap(b, null, RectF(x[0], x[1], x[0] + x[2], x[1] + x[3]), Paint(Paint.FILTER_BITMAP_FLAG))
+            c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), Paint().apply { shader = LinearGradient(0f, 0f, 0f, h.toFloat(),
+                intArrayOf(0x55000000, 0x00000000, 0x00000000, 0x99000000.toInt(), 0xD9000000.toInt()), floatArrayOf(0f, .2f, .55f, .75f, 1f), Shader.TileMode.CLAMP) })
+            return }
         val p = plan(ctx, w, h, uri, st, stil, ust)
         val hedefY = (p[2] + p[3]) / 2f
         val f = hazirYuz(ctx, uri) ?: yuz(b, uri) ?: TAHMINI_YUZ // yüz bulunamazsa portre fotoğrafında başın olağan yeri
@@ -530,6 +564,9 @@ object Cizici {
         val p = plan(ctx, w, h, uri, st, stil, ust); val bt = p[0]; val bb = p[1]
         val kp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x88FFFFFF.toInt(); textSize = u * .024f; textAlign = Paint.Align.CENTER }
         val kunye = "Atatürk" + (if (foto.yil.isNotBlank()) ", ${foto.yil}" else "") + " · Wikimedia Commons · YZ ile renklendirildi"
+        if (stil == Store.SAAT_YOK && st.telSaat == 0) xiaomiGeo(ctx, w, h, uri)?.let { x ->
+            c.drawText(kunye, w / 2f, h * .965f, kp)
+            if (s != null) sozBlok(c, w, u, s, st, tema, x[8] + h * .02f, x[9], x[10], x[11]); return }
         if (stil == Store.SAAT_YOK) { c.drawText(kunye, w / 2f, p[3] + h * .005f, kp); if (s != null) sozBlok(c, w, u, s, st, tema, p[3] + h * .02f, if (st.telSaat == 0) h * .89f else h * .855f); return }
         c.drawText(kunye, w / 2f, if (ust) bb + u * .04f else bt - u * .02f, kp)
         saatGrubu(c, w, h, w / 2f, (bt + bb) / 2f) { saatBandi(it, w, u, bt, bb, tema, stil, cal) }
@@ -693,8 +730,8 @@ object Cizici {
     }
 
     /** Fotoğraf altındaki söz: alana sığana kadar yazı küçülür. */
-    private fun sozBlok(c: Canvas, w: Int, u: Float, s: Soz, st: Store, tema: Int, ust: Float, alt: Float) {
-        val kw = (w * .84f).toInt(); val metin = "“${s.metin}”"
+    private fun sozBlok(c: Canvas, w: Int, u: Float, s: Soz, st: Store, tema: Int, ust: Float, alt: Float, x0: Float = w * .08f, x1: Float = w * .92f) {
+        val kw = (x1 - x0).toInt(); val metin = "“${s.metin}”"
         val tp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; typeface = Typeface.SERIF; setShadowLayer(u * .01f, 0f, u * .004f, 0xAA000000.toInt()) }
         val kaynak = if (st.kaynakGoster) "— ${s.kisi}" + (if (s.kaynak.isNotBlank()) ", ${s.kaynak}" else "") else ""
         val tp2 = TextPaint(tp)
@@ -709,9 +746,14 @@ object Cizici {
         } while (!sigdi && boy >= u * .026f)
         val top = ust + ((alt - ust) - (l1.height + l2.height + u * .03f)).coerceAtLeast(0f) / 2
         val a1 = l1; val a2 = l2
-        oge("soz", c, w / 2f, top + (a1.height + a2.height + u * .03f) / 2f) { c ->
-            c.drawRect(w * .46f, top - u * .025f, w * .54f, top - u * .018f, Paint().apply { color = TEMA_RENK[tema] })
-            c.save(); c.translate((w - kw) / 2f, top); a1.draw(c); c.translate(0f, a1.height + u * .03f); a2.draw(c); c.restore() }
+        oge("soz", c, (x0 + x1) / 2f, top + (a1.height + a2.height + u * .03f) / 2f) { c ->
+            // Açık zeminde de okunsun: sözün arkasında yarı saydam koyu, yumuşak kenarlı zemin
+            var gm = 0f; for (i in 0 until a1.lineCount) gm = maxOf(gm, a1.getLineWidth(i)); for (i in 0 until a2.lineCount) gm = maxOf(gm, a2.getLineWidth(i))
+            val mx = (x0 + x1) / 2f; val yb = gm / 2f + u * .035f
+            c.drawRoundRect(RectF(mx - yb, top - u * .045f, mx + yb, top + a1.height + a2.height + u * .06f), u * .03f, u * .03f,
+                Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x7A000000; maskFilter = BlurMaskFilter(u * .012f, BlurMaskFilter.Blur.NORMAL) })
+            c.drawRect(mx - w * .04f, top - u * .025f, mx + w * .04f, top - u * .018f, Paint().apply { color = TEMA_RENK[tema] })
+            c.save(); c.translate(x0, top); a1.draw(c); c.translate(0f, a1.height + u * .03f); a2.draw(c); c.restore() }
     }
 
     // ---------- Saat parçaları ----------
@@ -854,7 +896,7 @@ object Degistirici {
         var son = bayrak
         // Canlı duvar kâğıdımız açıksa hem ana hem kilit ekranını o çizer (ibreler döner). Kilide sabit resim basılmaz; daha önce basılmış/telefonun koyduğu ayrı kilit resmi kaldırılır,
         // yoksa kilit ekranında ibresiz sabit resim kalır (HyperOS'ta görülen hata).
-        if (bizimCanli) { son = 0; if (kilitResimli(ctx)) { st.uygulandi = true; bmp.recycle(); kilideBas(ctx, true); return } else if (kilitAyri) runCatching { wm.clear(WallpaperManager.FLAG_LOCK) } }
+        if (bizimCanli) { son = 0; if (kilitResimli(ctx)) { st.uygulandi = true; bmp.recycle(); kilideBas(ctx, true); return } else if (kilitAyri && !kilitParallax(ctx)) runCatching { wm.clear(WallpaperManager.FLAG_LOCK) } }
         st.uygulandi = true
         if (son != 0) wm.setBitmap(bmp, null, true, son)
         bmp.recycle()
@@ -862,7 +904,9 @@ object Degistirici {
 
     /** HyperOS/MIUI kilit ekranı başka uygulamaların canlı duvar kâğıdını göstermez (varsayılan resme döner); orada kilide dakikada bir yenilenen resim basılır. */
     val xiaomi: Boolean get() = Build.MANUFACTURER.equals("Xiaomi", true) || Build.BRAND.lowercase() in setOf("xiaomi", "redmi", "poco")
-    fun kilitResimli(ctx: Context): Boolean = ctx.getSharedPreferences("kilit", Context.MODE_PRIVATE).getBoolean("kilitResmi", xiaomi)
+    fun kilitResimli(ctx: Context): Boolean = ctx.getSharedPreferences("kilit", Context.MODE_PRIVATE).let { it.getBoolean("kilitResmi", xiaomi) && !it.getBoolean("kilitParallax", false) }
+    /** Kilit ekranında da parallax: kilide sabit resim basılmaz ve kilit duvar kâğıdına dokunulmaz (kullanıcı "Ana ve kilit ekranı" seçer). */
+    fun kilitParallax(ctx: Context): Boolean = ctx.getSharedPreferences("kilit", Context.MODE_PRIVATE).getBoolean("kilitParallax", false)
     @Volatile private var sonKilitDk = -1L
     /** Kilit ekranına o anki saatle (kartlar, sahne ibreleri) resim basar; aynı dakika içinde tekrar basmaz. */
     @Synchronized fun kilideBas(ctx: Context, zorla: Boolean = false) {
@@ -1191,7 +1235,7 @@ class ParallaxDuvar : WallpaperService() {
             runCatching { if (Build.VERSION.SDK_INT >= 33) registerReceiver(alici, f, Context.RECEIVER_NOT_EXPORTED) else registerReceiver(alici, f) }
             // Kilit ekranında ayrı bir sabit resim varsa kaldırılır: kilit ekranını da bu canlı duvar kâğıdı (dönen ibreler) çizer.
             if (kilitModuAcik()) kilitBas(true)
-            else if (!isPreview) runCatching { val wm = WallpaperManager.getInstance(this@ParallaxDuvar); if (wm.getWallpaperId(WallpaperManager.FLAG_LOCK) >= 0) wm.clear(WallpaperManager.FLAG_LOCK) }
+            else if (!isPreview && !Degistirici.kilitParallax(this@ParallaxDuvar)) runCatching { val wm = WallpaperManager.getInstance(this@ParallaxDuvar); if (wm.getWallpaperId(WallpaperManager.FLAG_LOCK) >= 0) wm.clear(WallpaperManager.FLAG_LOCK) }
         }
         private val dakika = object : Runnable { override fun run() { hazirla(); h.postDelayed(this, 60_000L - System.currentTimeMillis() % 60_000L) } }
         /** Kilit ekranı açıkken (Xiaomi kilit resmi) saat her dakika başında yenilenir. */
@@ -1388,6 +1432,7 @@ class MainActivity : AppCompatActivity() {
         if (intent.getBooleanExtra("statikDuvar", false)) runCatching { val bb = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF203040.toInt()) }; WallpaperManager.getInstance(this).setBitmap(bb, null, true, WallpaperManager.FLAG_SYSTEM) }
         if (intent.hasExtra("kilitResmi")) getSharedPreferences("kilit", MODE_PRIVATE).edit().putBoolean("kilitResmi", intent.getBooleanExtra("kilitResmi", false)).commit()
         if (intent.hasExtra("telSaat")) st.telSaat = intent.getIntExtra("telSaat", 0)
+        if (intent.hasExtra("kilitParallax")) getSharedPreferences("kilit", MODE_PRIVATE).edit().putBoolean("kilitParallax", intent.getBooleanExtra("kilitParallax", false)).commit()
         if (intent.getBooleanExtra("eskiDegisim", false)) st.sonDegisim = 1L // test: son değişim çok eski (servis yeniden başlamış gibi)
         if (intent.hasExtra("saatBoyut")) st.saatBoyut = intent.getIntExtra("saatBoyut", 2)
         if (intent.getBooleanExtra("uygula", false)) { st.hedef = Store.HEDEF_IKISI
@@ -1824,6 +1869,13 @@ class MainActivity : AppCompatActivity() {
         bolum("Parallax (hareketli derinlik)")
         val gp = kart()
         satir(gp, "✨", "Parallax duvar kâğıdını kur", deger("")) { parallaxKur() }
+        satir(gp, "🔓", "Kilit ekranında da parallax", anahtar(Degistirici.kilitParallax(this)) { v ->
+            getSharedPreferences("kilit", MODE_PRIVATE).edit().putBoolean("kilitParallax", v).apply()
+            if (v) {
+                Toast.makeText(this, "Açılan ekranda \u201CAna ekran ve kilit ekranı\u201D seçin", Toast.LENGTH_LONG).show()
+                val i = Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).putExtra(WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT, ComponentName(this, ParallaxDuvar::class.java))
+                runCatching { startActivity(i) }.onFailure { runCatching { startActivity(Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER)) } }
+            } else uygula() })
         satir(gp, "🌀", "Parallax hareketi (eğince kayma)", anahtar(st.parallaxAcik) { st.parallaxAcik = it; sm?.unregisterListener(dinleyici); onizleme?.apply { translationX = 0f; translationY = 0f }; onizlemeUst?.apply { translationX = 0f; translationY = 0f }; yeniden() })
         satir(gp, "🧍", "3B derinlik (kişi önde, arka plan ayrı kayar)", anahtar(st.derinlik) { st.derinlik = it; yeniden() })
         satir(gp, "📐", "Hareket miktarı", deger(listOf("Az", "Orta", "Çok")[st.parallaxGuc.coerceIn(1, 3) - 1]), true) {
@@ -1832,7 +1884,7 @@ class MainActivity : AppCompatActivity() {
         val canliMi = runCatching { WallpaperManager.getInstance(this).wallpaperInfo?.packageName == packageName }.getOrDefault(false)
         ekle(yazi((if (canliMi) "Durum: parallax duvar kâğıdı KURULU." else "Durum: parallax duvar kâğıdı kurulu DEĞİL. Hareket için yukarıdan kurun.") +
             " Hareket ana ekranda ve uygulamadaki önizlemede görünür. Eklediğiniz fotoğraflarda kişi otomatik ayrılır (internet gerekmez). " +
-            (if (Degistirici.xiaomi) "Xiaomi/HyperOS kilit ekranı başka uygulamaların hareketli duvar kâğıdını göstermez; kilit ekranında resim sabit kalır." else ""), 12f, t.soluk).apply { setPadding(px(4), 0, px(4), 0) }, 8)
+            (if (Degistirici.xiaomi) "Kilit ekranında hareket için \u201CKilit ekranında da parallax\u201D anahtarını açıp kurulumda \u201CAna ekran ve kilit ekranı\u201Dnı seçin; otomatik başlatma izni de açık olmalı. Kapalıyken kilit ekranına dakikada bir yenilenen sabit resim basılır." else ""), 12f, t.soluk).apply { setPadding(px(4), 0, px(4), 0) }, 8)
         bolum("Diğer")
         val g3 = kart()
         satir(g3, "🌙", "Ekran koruyucu (şarjdayken)", deger("")) { runCatching { startActivity(Intent(Settings.ACTION_DREAM_SETTINGS)) } }
@@ -1982,6 +2034,13 @@ class MainActivity : AppCompatActivity() {
         val dl = mutableListOf(dug("Saat ve söz") { modAyarla(0) })
         if (benim) dl += dug("Fotoğraf") { modAyarla(1) }
         dl += dug("Sıfırla") { if (mod == 0) { merkez.forEach { (a, m) -> konum[a] = floatArrayOf(m[0] / bw, m[1] / bh, 1f); goster(a) } } else { kr[0] = 1f; kr[1] = .5f; kr[2] = .5f; fotoGoster() } }
+        dl += dug("Tümüne") {
+            // Saat/takvim ve sözün bu yerini tüm görsellere uygular
+            val hepsi = st.gorseller()
+            AlertDialog.Builder(this).setTitle("Tüm görsellere uygulansın mı?").setMessage("Takvim ve sözün bu konumu ${hepsi.size} görselin hepsinde kullanılacak.")
+                .setNegativeButton("Vazgeç", null).setPositiveButton("Uygula") { _, _ ->
+                    hepsi.forEach { x -> konum["saat"]?.let { st.kaydetSerbest(x.id, it) }; konum["soz"]?.let { st.kaydetSerbestSoz(x.id, it) } }
+                    d.dismiss(); yeniden(); Toast.makeText(this, "Tüm görsellere uygulandı", Toast.LENGTH_SHORT).show() }.show() }
         dl += dug("Vazgeç") { d.dismiss() }
         dl += dug("Kaydet") {
             fun ayni(a: String): Boolean { val m = merkez[a] ?: return true; val p = konum[a] ?: return true
