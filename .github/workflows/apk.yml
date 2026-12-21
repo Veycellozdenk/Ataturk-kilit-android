@@ -52,6 +52,7 @@ jobs:
           profile: pixel_6
           disable-animations: true
           script: |
+            adb shell settings put global hide_error_dialogs 1; adb shell settings put global anr_show_background 0
             adb install eski.apk || true; adb shell am start -S -n com.bizozdenkiz.kilit/.MainActivity --ei sayfa 1; sleep 10; adb exec-out screencap -p > 00_eski_surum_gorseller.png
             adb install -r AtaturkKilit.apk
             adb shell settings put secure immersive_mode_confirmations confirmed
@@ -86,4 +87,6 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.build.outputs.etiket }}
-          files: '*.png'
+          files: |
+            *.png
+            logcat.txt
