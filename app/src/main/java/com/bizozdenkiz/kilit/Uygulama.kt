@@ -441,6 +441,16 @@ object Cizici {
 
     private val planlar = HashMap<String, FloatArray>()
     private val TAHMINI_YUZ = RectF(.25f, .05f, .75f, .45f)
+    @Volatile private var yuzTablo: Map<String, RectF>? = null
+    /** Hazır Atatürk görsellerinde baş kutusu elle ölçülüp assets/ataturk/yuzler.tsv'de tutulur (yüz tanıma yandan/kalpaklı portrelerde yanılıyor). */
+    private fun hazirYuz(ctx: Context, uri: String): RectF? {
+        if (!uri.startsWith("asset:ataturk/")) return null
+        val t = yuzTablo ?: runCatching { ctx.assets.open("ataturk/yuzler.tsv").bufferedReader(Charsets.UTF_8).readLines()
+            .filter { it.isNotBlank() && !it.startsWith("#") }.mapNotNull { l -> val p = l.split('\t')
+                if (p.size < 5) null else ("asset:ataturk/" + p[0]) to RectF(p[1].toFloat(), p[2].toFloat(), p[3].toFloat(), p[4].toFloat()) }.toMap() }
+            .getOrDefault(emptyMap()).also { yuzTablo = it }
+        return t[uri]
+    }
 
     /** Saat kartının gerçek yüksekliği (saatBandi ile aynı hesap). */
     private fun kartH(w: Int, u: Float, bh: Float, stil: Int): Float =
@@ -460,7 +470,7 @@ object Cizici {
             val bb = h * (.23f + .07f * e)
             floatArrayOf(h * .115f, bb, maxOf(ustSinir, bb + h * .01f), h * .6f)
         } else {
-            val b = yukle(ctx, uri, w, h); val f = b?.let { yuz(it, uri) ?: TAHMINI_YUZ }
+            val b = yukle(ctx, uri, w, h); val f = b?.let { hazirYuz(ctx, uri) ?: yuz(it, uri) ?: TAHMINI_YUZ }
             val dolgu = if (b != null) max(w / b.width.toFloat(), h / b.height.toFloat()) else 1f
             val yuzH = if (b != null && f != null) f.height() * b.height * dolgu else 0f
             val bb = h * .76f
@@ -481,7 +491,7 @@ object Cizici {
         val b = yukle(ctx, uri, w, h) ?: run { c.drawColor(0xFF1A1410.toInt()); return }
         val p = plan(ctx, w, h, uri, st, stil, ust)
         val hedefY = (p[2] + p[3]) / 2f
-        val f = yuz(b, uri) ?: TAHMINI_YUZ // yüz bulunamazsa portre fotoğrafında başın olağan yeri
+        val f = hazirYuz(ctx, uri) ?: yuz(b, uri) ?: TAHMINI_YUZ // yüz bulunamazsa portre fotoğrafında başın olağan yeri
         var olcek = max(w / b.width.toFloat(), h / b.height.toFloat())
         val ox: Float; val oy: Float
         if (f != null) {
