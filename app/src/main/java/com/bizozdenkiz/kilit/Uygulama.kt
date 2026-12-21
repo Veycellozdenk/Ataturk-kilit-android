@@ -2172,12 +2172,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Test: üç widget'ın gerçek RemoteViews görünümünü ana ekrandaki boyutlarına yakın gösterir. */
+    // applicationContext ile şişirilir: Activity bağlamı ImageView'i AppCompatImageView'e çevirir, RemoteViews onu kabul etmez (ana ekranda bu sorun yok).
     private fun widgetTest() {
         val kok = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(0xFF5A6B7D.toInt()); setPadding(px(16), px(60), px(16), px(16)) }
         setContentView(ScrollView(this).apply { addView(kok) })
         arka.execute {
             val l = listOf(SozWidget.gorunum(this) to 120, SaatWidget.gorunum(this) to 150, FotoWidget.gorunum(this, 720, 400) to 200)
-            runOnUiThread { l.forEach { (rv, yd) -> runCatching { kok.addView(rv.apply(this, kok), LinearLayout.LayoutParams(MATCH_PARENT, px(yd)).apply { bottomMargin = px(16) }) }
+            runOnUiThread { l.forEach { (rv, yd) -> runCatching { kok.addView(rv.apply(applicationContext, kok), LinearLayout.LayoutParams(MATCH_PARENT, px(yd)).apply { bottomMargin = px(16) }) }
                 .onFailure { kok.addView(TextView(this).apply { text = "HATA: $it"; setTextColor(Color.RED) }) } } }
         }
     }
