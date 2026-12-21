@@ -454,7 +454,7 @@ object Cizici {
         val u = birim(w, h)
         val ustSinir = h * .34f
         // Xiaomi düzeninde (saatsiz) telefon saati ortadaysa takvim yaprağı .245-.395h'de durur: yüz/kalpak onun altından başlar.
-        val sonuc: FloatArray = if (stil == Store.SAAT_YOK) (if (st.telSaat == 0) floatArrayOf(h * .66f, h * .66f, h * .41f, h * .66f) else floatArrayOf(h * .6f, h * .6f, ustSinir, h * .6f))
+        val sonuc: FloatArray = if (stil == Store.SAAT_YOK) (if (st.telSaat == 0) floatArrayOf(h * .70f, h * .70f, h * .41f, h * .70f) else floatArrayOf(h * .6f, h * .6f, ustSinir, h * .6f))
         else if (ust) {
             val e = listOf(0f, .5f, 1f)[st.saatBoyut.coerceIn(0, 2)]
             val bb = h * (.23f + .07f * e)
@@ -520,7 +520,7 @@ object Cizici {
         val p = plan(ctx, w, h, uri, st, stil, ust); val bt = p[0]; val bb = p[1]
         val kp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x88FFFFFF.toInt(); textSize = u * .024f; textAlign = Paint.Align.CENTER }
         val kunye = "Atatürk" + (if (foto.yil.isNotBlank()) ", ${foto.yil}" else "") + " · Wikimedia Commons · YZ ile renklendirildi"
-        if (stil == Store.SAAT_YOK) { c.drawText(kunye, w / 2f, p[3] + h * .005f, kp); if (s != null) sozBlok(c, w, u, s, st, tema, p[3] + h * .02f, if (st.telSaat == 0) h * .88f else h * .855f); return }
+        if (stil == Store.SAAT_YOK) { c.drawText(kunye, w / 2f, p[3] + h * .005f, kp); if (s != null) sozBlok(c, w, u, s, st, tema, p[3] + h * .02f, if (st.telSaat == 0) h * .89f else h * .855f); return }
         c.drawText(kunye, w / 2f, if (ust) bb + u * .04f else bt - u * .02f, kp)
         saatGrubu(c, w, h, w / 2f, (bt + bb) / 2f) { saatBandi(it, w, u, bt, bb, tema, stil, cal) }
         if (s != null) sozBlok(c, w, u, s, st, tema, if (ust) maxOf(h * .62f, bb + u * .09f) else bb + u * .05f, h * .855f)
@@ -1393,6 +1393,7 @@ class MainActivity : AppCompatActivity() {
         t = UiTemalar.liste[st.uiTema.coerceIn(0, UiTemalar.liste.size - 1)]
         WindowCompat.setDecorFitsSystemWindows(window, false)
         window.statusBarColor = Color.TRANSPARENT; window.navigationBarColor = Color.TRANSPARENT
+        if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = true // 3 tuşlu gezinmede tuşların arkası yarı saydam zemin
         WindowCompat.getInsetsController(window, window.decorView).apply { isAppearanceLightStatusBars = t.acik; isAppearanceLightNavigationBars = t.acik }
         val gl = st.gorseller(); val sl = st.sozler()
         if (st.gIndex !in gl.indices) st.gIndex = st.sec(gl, { it.acik }, false, -1)
@@ -1402,17 +1403,22 @@ class MainActivity : AppCompatActivity() {
         kaydir = ScrollView(this).apply { isVerticalScrollBarEnabled = false; addView(sayfaKutu) }
         kok.addView(kaydir, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         menuView = menuOlustur()
-        kok.addView(menuView, FrameLayout.LayoutParams(MATCH_PARENT, px(66), Gravity.BOTTOM).apply { setMargins(px(16), 0, px(16), px(18)) })
+        // Sayfa değişince kök görünüm yeniden kurulur; sistem çubuğu boşlukları hemen (son bilinen değerle) uygulanır, sonra yeniden istenir.
+        ViewCompat.getRootWindowInsets(window.decorView)?.getInsets(WindowInsetsCompat.Type.systemBars())?.let { sonUst = it.top; sonAlt = it.bottom }
+        sayfaKutu.setPadding(px(18), sonUst + px(14), px(18), sonAlt + px(130))
+        kok.addView(menuView, FrameLayout.LayoutParams(MATCH_PARENT, px(66), Gravity.BOTTOM).apply { setMargins(px(16), 0, px(16), sonAlt + px(14)) })
         ViewCompat.setOnApplyWindowInsetsListener(kok) { _, ins ->
-            val s = ins.getInsets(WindowInsetsCompat.Type.systemBars())
+            val s = ins.getInsets(WindowInsetsCompat.Type.systemBars()); sonUst = s.top; sonAlt = s.bottom
             sayfaKutu.setPadding(px(18), s.top + px(14), px(18), s.bottom + px(130))
             (menuView.layoutParams as FrameLayout.LayoutParams).bottomMargin = s.bottom + px(14); menuView.requestLayout()
             // Alttan tuşlu (3 tuşlu gezinme) telefonlarda çoklu seçim çubuğu da tuşların üstünde kalsın
             secimCubugu?.let { cb -> (cb.layoutParams as? FrameLayout.LayoutParams)?.bottomMargin = s.bottom + px(14); cb.requestLayout() }
             ins }
         setContentView(kok)
+        ViewCompat.requestApplyInsets(kok)
         sayfaCiz()
     }
+    private var sonUst = 0; private var sonAlt = 0
 
     private fun yenile() { val y = kaydir.scrollY; sayfaKutu.removeAllViews(); sayfaCiz(); kaydir.post { kaydir.scrollTo(0, y) } }
 
