@@ -1260,9 +1260,13 @@ class Egim {
     fun besle(ex: Float, ey: Float) {
         if (bx.isNaN()) { bx = ex; by = ey }
         bx += (ex - bx) * .004f; by += (ey - by) * .004f
-        x += (((ex - bx) / 2.5f).coerceIn(-1f, 1f) - x) * .2f; y += (((ey - by) / 2.5f).coerceIn(-1f, 1f) - y) * .2f
+        // Yumuşak sınır (tanh) ve daha ağır süzgeç: el titremesi ve hızlı eğmede ani sıçrama olmaz.
+        x += (yumusat((ex - bx) / 3f) - x) * .07f; y += (yumusat((ey - by) / 3f) - y) * .07f
     }
+    private fun yumusat(v: Float) = kotlin.math.tanh(v.toDouble()).toFloat()
     fun sifirla() { x = 0f; y = 0f; bx = Float.NaN }
+    /** Ekran yeniden açılınca telefonun o anki duruşu yeni orta nokta olur; resim oraya yavaşça kayar (sıçramaz). */
+    fun yenidenBasla() { bx = Float.NaN }
 }
 /** Arka plan büyütmesi (kayma payı): Az / Orta / Çok. Ön katman (kişi) arka planın bu oranı kadar kayar. */
 fun parallaxPay(st: Store) = if (st.parallaxAcik) 1f + .05f * st.parallaxGuc.coerceIn(1, 3) else 1f
@@ -1275,7 +1279,7 @@ class ParallaxDuvar : WallpaperService() {
         private val h = Handler(Looper.getMainLooper())
         private val is_ = Executors.newSingleThreadExecutor()
         private var sm: SensorManager? = null
-        private var arkaB: Bitmap? = null; private var ustB: Bitmap? = null; private var onK: Derinlik.On? = null
+        @Volatile private var arkaB: Bitmap? = null; private var ustB: Bitmap? = null; private var onK: Derinlik.On? = null
         private val egim = Egim()
         @Volatile private var hareket = true
         private var w = 0; private var hg = 0; private var sonCizim = 0L
@@ -1333,6 +1337,7 @@ class ParallaxDuvar : WallpaperService() {
                 sm = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
                 hareket = Store(this@ParallaxDuvar).parallaxAcik
                 val s = if (hareket) sm?.getDefaultSensor(Sensor.TYPE_GRAVITY) ?: sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) else null
+                egim.yenidenBasla()
                 if (s != null) sm?.registerListener(this, s, SensorManager.SENSOR_DELAY_GAME)
                 h.removeCallbacks(dakika); h.post(dakika)
             } else { sm?.unregisterListener(this); h.removeCallbacks(dakika) }
@@ -1348,7 +1353,7 @@ class ParallaxDuvar : WallpaperService() {
             if (!hareket) { sm?.unregisterListener(this); return }
             egim.besle(e.values[0], e.values[1])
             val simdi = System.currentTimeMillis()
-            if (simdi - sonCizim > 33) { sonCizim = simdi; ciz() }
+            if (simdi - sonCizim > 15) { sonCizim = simdi; ciz() }
         }
         private fun hazirla() {
             if (w == 0 || hg == 0) return
@@ -1379,7 +1384,8 @@ class ParallaxDuvar : WallpaperService() {
                     // Derinlik: kişi ayrı katmana alınır (hareket kapalıysa gerek yok)
                     // Önce derinliksiz resim hemen gösterilir (ekran açılınca/kilitte siyah kalmasın), kişi ayrımı sonra eklenir.
                     val derin = hareket && st.derinlik
-                    if (derin) koy(a, u, null)
+                    // Yalnız ekranda henüz resim yokken; dakikalık yenilemede kişi katmanı bir an kaybolup sıçramasın.
+                    if (derin && arkaB == null) koy(a, u, null)
                     // ayir bitmap'i yerinde değiştirdiği için ekrandaki resmin kopyası işlenir.
                     val (a2, on) = if (derin) Derinlik.ayir(a.copy(Bitmap.Config.ARGB_8888, true)) else a to null
                     koy(a2, u, on)
