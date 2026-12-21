@@ -63,12 +63,12 @@ jobs:
             adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --ei sayfa 0 --ei secGorsel 0; sleep 10; adb exec-out screencap -p > 03_ana_sayfa.png; bash .github/egik.sh 04_ana_onizleme
             for g in $(seq 0 30); do adb shell am start -S -n com.bizozdenkiz.kilit/.MainActivity --ei tamEkranTema 0 --ez onizleme true --ei gorsel $g --ei soz $g; sleep 5; adb exec-out screencap -p > f_$g.png; done
             adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --ei sayfa 1 --es isaretle 0,1,2; sleep 8; adb exec-out screencap -p > 10_coklu_secim_3_isaretli.png
-            bash .github/dokun.sh "🗑 Sil"; sleep 3; adb exec-out screencap -p > 11_toplu_sil_onay.png
+            bash .github/dokun.sh ".* Sil"; sleep 3; adb exec-out screencap -p > 11_toplu_sil_onay.png
             bash .github/dokun.sh "Sil"; sleep 4; adb exec-out screencap -p > 12_toplu_sil_sonrasi.png
             adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --ei sayfa 1; sleep 7; bash .github/dokun.sh "⬜ Hiçbirini seçme"; sleep 4; adb exec-out screencap -p > 13_hicbirini_secme.png
             adb shell input swipe 540 1900 540 700 500; sleep 3; adb exec-out screencap -p > 13b_hicbirini_secme_izgara.png
             adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --ei sayfa 1; sleep 7; bash .github/dokun.sh "✅ Hepsini seç"; sleep 4; adb shell input swipe 540 1900 540 700 500; sleep 3; adb exec-out screencap -p > 14_hepsini_sec_izgara.png
-            adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --ei sayfa 1; sleep 7; bash .github/dokun.sh "☑️ Çoklu seç / toplu sil"; sleep 3; adb shell input swipe 540 1900 540 700 500; sleep 2; adb shell input tap 200 1000; sleep 1; adb shell input tap 540 1000; sleep 2; adb exec-out screencap -p > 15_coklu_secim_dokunarak.png
+            adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --ei sayfa 1; sleep 7; bash .github/dokun.sh "☑️ Çoklu seç / toplu sil"; sleep 3; adb shell input swipe 540 1900 540 700 500; sleep 2; adb shell input tap 200 1300; sleep 1; adb shell input tap 540 1300; sleep 2; adb exec-out screencap -p > 15_coklu_secim_dokunarak.png
             bash .github/dokun.sh "Bitti"; sleep 3
             adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --es ekleTest ataturk/renkli05.jpg --ei sayfa 0; sleep 12; adb exec-out screencap -p > 20_eklenen_foto_onizleme.png; bash .github/egik.sh 21_eklenen_foto
             adb shell am start -a android.service.wallpaper.CHANGE_LIVE_WALLPAPER --ecn android.service.wallpaper.extra.LIVE_WALLPAPER_COMPONENT com.bizozdenkiz.kilit/.ParallaxDuvar; sleep 8; adb exec-out screencap -p > 30_parallax_kurulum.png; adb shell input tap 540 2248; sleep 3; adb shell input tap 540 1353; sleep 6
