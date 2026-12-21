@@ -3,5 +3,11 @@
     <string name="dream_name">Atatürk Saat Sahnesi</string>
     <string name="parallax_ad">Atatürk Parallax</string>
     <string name="parallax_aciklama">Telefonu eğdikçe hafifçe kayan, saatli ve sözlü Atatürk duvar kâğıdı</string>
+    <string name="w_soz_ad">Günün sözü</string>
+    <string name="w_soz_acik">Duvar kâğıdındaki söz, kimin söylediğiyle</string>
+    <string name="w_saat_ad">Saat ve takvim</string>
+    <string name="w_saat_acik">Canlı saat, takvim yaprağı ve günün sözü</string>
+    <string name="w_foto_ad">Fotoğraf ve söz</string>
+    <string name="w_foto_acik">Duvar kâğıdındaki fotoğraf ve söz</string>
     <style name="Theme.Kilit" parent="Theme.Material3.DayNight.NoActionBar"><item name="colorPrimary">#C8102E</item></style>
 </resources>
