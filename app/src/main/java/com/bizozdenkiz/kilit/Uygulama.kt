@@ -217,7 +217,7 @@ class Store(private val ctx: Context) {
     companion object {
         const val SAAT_YOK = 0; const val SAAT_DIJITAL = 1; const val SAAT_ANALOG = 2; const val SAAT_YAPRAK = 3; const val SAAT_DEV = 4
         /** Hazır görsel takımı değişince artar: eski hazır görseller kayıtlı listeden temizlenir. */
-        const val VARLIK_SURUM = 2
+        const val VARLIK_SURUM = 3
         const val HEDEF_KILIT = 0; const val HEDEF_ANA = 1; const val HEDEF_IKISI = 2
         val SAHNE_ADLARI = listOf("Sade: Ahşap", "Sade: Gece mavisi", "Sade: Eski kâğıt", "Sade: Al sancak", "Sade: Sis")
         /** Eski sabit saatli/takvimli sahneler kaldırıldı (v1.0 derleme 100+): liste boş. */
