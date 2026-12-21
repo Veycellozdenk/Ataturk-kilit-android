@@ -885,7 +885,7 @@ object Degistirici {
         val (w, h) = ekranBoyu(ctx)
         // Sabit resimdeki saat ilerlemez: saat çizilmez (tarih çizilir). Canlı saat parallax modunda ve ekran koruyucuda.
         // Xiaomi kilit resmi düzeninde ana ve kilit ekranına da önizlemedeki çizim basılır (eski kartlı yerleşim değil).
-        val bmp = if (kilitResimli(ctx) && st.xiaomiDuzen) Cizici.xiaomiKilit(ctx, w, h, gl.getOrNull(st.gIndex), sl.getOrNull(st.sIndex), st, false)
+        val bmp = if (xiaomiCizim(ctx) && st.xiaomiDuzen) Cizici.xiaomiKilit(ctx, w, h, gl.getOrNull(st.gIndex), sl.getOrNull(st.sIndex), st, false)
             else Cizici.ciz(ctx, w, h, gl.getOrNull(st.gIndex), sl.getOrNull(st.sIndex), st, saatCiz = false)
         val wm = WallpaperManager.getInstance(ctx)
         val bayrak = when (st.hedef) { Store.HEDEF_ANA -> WallpaperManager.FLAG_SYSTEM; Store.HEDEF_IKISI -> WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK; else -> WallpaperManager.FLAG_LOCK }
@@ -906,6 +906,8 @@ object Degistirici {
     val xiaomi: Boolean get() = Build.MANUFACTURER.equals("Xiaomi", true) || Build.BRAND.lowercase() in setOf("xiaomi", "redmi", "poco")
     fun kilitResimli(ctx: Context): Boolean = ctx.getSharedPreferences("kilit", Context.MODE_PRIVATE).let { it.getBoolean("kilitResmi", xiaomi) && !it.getBoolean("kilitParallax", false) }
     /** Kilit ekranında da parallax: kilide sabit resim basılmaz ve kilit duvar kâğıdına dokunulmaz (kullanıcı "Ana ve kilit ekranı" seçer). */
+    // Xiaomi düzeni çizimi kilit resmi ayarına bağlı; kilitte parallax seçilince canlı duvar kâğıdı da aynı düzeni çizer.
+    fun xiaomiCizim(ctx: Context): Boolean = ctx.getSharedPreferences("kilit", Context.MODE_PRIVATE).getBoolean("kilitResmi", xiaomi)
     fun kilitParallax(ctx: Context): Boolean = ctx.getSharedPreferences("kilit", Context.MODE_PRIVATE).getBoolean("kilitParallax", false)
     @Volatile private var sonKilitDk = -1L
     /** Kilit ekranına o anki saatle (kartlar, sahne ibreleri) resim basar; aynı dakika içinde tekrar basmaz. */
@@ -1282,7 +1284,7 @@ class ParallaxDuvar : WallpaperService() {
                     val g = gl.getOrNull(st.gIndex); val s = sl.getOrNull(st.sIndex)
                     hareket = st.parallaxAcik
                     // Xiaomi düzeni: ana ekran da önizleme ve kilit ekranıyla birebir aynı çizilir (aynı xiaomiKilit kodu).
-                    val xd = Degistirici.kilitResimli(ctx) && st.xiaomiDuzen
+                    val xd = Degistirici.xiaomiCizim(ctx) && st.xiaomiDuzen
                     val k = parallaxPay(st)
                     val kilitli = kilitModu || (ctx.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager)?.isKeyguardLocked == true
                     val saatli = !kilitli || st.kilitSaati
@@ -1550,7 +1552,7 @@ class MainActivity : AppCompatActivity() {
         arka.execute {
             st.sozSec(g, s, false)
             val gg = g.getOrNull(st.gIndex); val ss = s.getOrNull(st.sIndex)
-            val xd = Degistirici.kilitResimli(this) && st.xiaomiDuzen
+            val xd = Degistirici.xiaomiCizim(this) && st.xiaomiDuzen
             if (ust == null) { val bmp = if (xd) Cizici.xiaomiKilit(this, bw, bh, gg, ss, st, true) else Cizici.ciz(this, bw, bh, gg, ss, st); runOnUiThread { iv.setImageBitmap(bmp) }; return@execute }
             // Önizleme de canlı duvar kâğıdı gibi katmanlı: arka plan (büyütülmüş), kişi (derinlik), saat/takvim/söz (sabit üst katman).
             val k = parallaxPay(st)
@@ -1984,7 +1986,7 @@ class MainActivity : AppCompatActivity() {
                 val bl = adlar.associateWith { Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888) }
                 val mm = HashMap<String, FloatArray>()
                 Cizici.ogeKatmani.set(bl.mapValues { Canvas(it.value) }); Cizici.ogeMerkezi.set(mm)
-                val b = runCatching { if (Degistirici.kilitResimli(this) && st.xiaomiDuzen) Cizici.xiaomiKilit(this, bw, bh, g, ss, st, true)
+                val b = runCatching { if (Degistirici.xiaomiCizim(this) && st.xiaomiDuzen) Cizici.xiaomiKilit(this, bw, bh, g, ss, st, true)
                     else Cizici.ciz(this, bw, bh, g, ss, st, saatCiz = saatli, ibre = true, kilit = true) }.getOrNull()
                 Cizici.ogeKatmani.set(null); Cizici.ogeMerkezi.set(null)
                 return Triple(b, bl, mm)
@@ -2107,7 +2109,7 @@ class MainActivity : AppCompatActivity() {
         val tm = tema.coerceIn(0, Cizici.TEMA_ADLARI.size - 1)
         // Önizlemeye dokunulunca açılan tam ekran, önizleme ve kilit ekranıyla aynı çizimi kullanır.
         val onz = intent.getBooleanExtra("onizleme", false)
-        arka.execute { val b = if (onz && Degistirici.kilitResimli(this) && st.xiaomiDuzen) { val (ew, eh) = ekranBoyu(this); Cizici.xiaomiKilit(this, ew, eh, gl.getOrNull(gi), sl.getOrNull(si), st, true) }
+        arka.execute { val b = if (onz && Degistirici.xiaomiCizim(this) && st.xiaomiDuzen) { val (ew, eh) = ekranBoyu(this); Cizici.xiaomiKilit(this, ew, eh, gl.getOrNull(gi), sl.getOrNull(si), st, true) }
             else if (onz) Cizici.ciz(this, dm.widthPixels, dm.heightPixels, gl.getOrNull(gi), sl.getOrNull(si), st)
             else Cizici.ciz(this, dm.widthPixels, dm.heightPixels, gl.getOrNull(gi), sl.getOrNull(si), st, temaOver = tm, saatOver = intent.getIntExtra("saat", -1))
             runOnUiThread { iv.setImageBitmap(b) } }
