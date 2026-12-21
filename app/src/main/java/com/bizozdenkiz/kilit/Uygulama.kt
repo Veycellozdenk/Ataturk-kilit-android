@@ -427,7 +427,7 @@ object Cizici {
                     val e = f.eyesDistance()
                     if (e < enb * .45f) continue // arkadaki küçük yüzler
                     val p = PointF(); f.getMidPoint(p)
-                    val kutu = RectF((p.x - e * 1.3f) / ww, (p.y - e * 1.7f) / hh, (p.x + e * 1.3f) / ww, (p.y + e * 2.1f) / hh)
+                    val kutu = RectF((p.x - e * 1.3f) / ww, (p.y - e * 2.9f) / hh, (p.x + e * 1.3f) / ww, (p.y + e * 2.1f) / hh) // üst: saç ve kalpak da dahil
                     if (r == null) r = kutu else r.union(kutu)
                 }
                 r
@@ -438,6 +438,7 @@ object Cizici {
     }
 
     private val planlar = HashMap<String, FloatArray>()
+    private val TAHMINI_YUZ = RectF(.25f, .05f, .75f, .45f)
 
     /** Saat kartının gerçek yüksekliği (saatBandi ile aynı hesap). */
     private fun kartH(w: Int, u: Float, bh: Float, stil: Int): Float =
@@ -446,17 +447,18 @@ object Cizici {
 
     /** Fotoğraf yerleşim planı: [kart üstü, kart altı, yüz bandı üstü, yüz bandı altı] (piksel). Kartlar sözün hemen üstüne oturur; yüz sığmazsa kartlar kendiliğinden küçülür. Üstteki ~.34h telefonun saat/tarih/hava sütununa bırakılır. */
     private fun plan(ctx: Context, w: Int, h: Int, uri: String, st: Store, stil: Int, ust: Boolean): FloatArray {
-        val anahtar = "$uri|$w|$h|$stil|$ust|${st.saatBoyut}"
+        val anahtar = "$uri|$w|$h|$stil|$ust|${st.saatBoyut}|${st.telSaat}"
         synchronized(planlar) { planlar[anahtar]?.let { return it } }
         val u = birim(w, h)
         val ustSinir = h * .34f
-        val sonuc: FloatArray = if (stil == Store.SAAT_YOK) floatArrayOf(h * .6f, h * .6f, ustSinir, h * .6f)
+        // Xiaomi düzeninde (saatsiz) telefon saati ortadaysa takvim yaprağı .245-.395h'de durur: yüz/kalpak onun altından başlar.
+        val sonuc: FloatArray = if (stil == Store.SAAT_YOK) (if (st.telSaat == 0) floatArrayOf(h * .66f, h * .66f, h * .41f, h * .66f) else floatArrayOf(h * .6f, h * .6f, ustSinir, h * .6f))
         else if (ust) {
             val e = listOf(0f, .5f, 1f)[st.saatBoyut.coerceIn(0, 2)]
             val bb = h * (.23f + .07f * e)
             floatArrayOf(h * .115f, bb, maxOf(ustSinir, bb + h * .01f), h * .6f)
         } else {
-            val b = yukle(ctx, uri, w, h); val f = b?.let { yuz(it, uri) }
+            val b = yukle(ctx, uri, w, h); val f = b?.let { yuz(it, uri) ?: TAHMINI_YUZ }
             val dolgu = if (b != null) max(w / b.width.toFloat(), h / b.height.toFloat()) else 1f
             val yuzH = if (b != null && f != null) f.height() * b.height * dolgu else 0f
             val bb = h * .76f
@@ -477,7 +479,7 @@ object Cizici {
         val b = yukle(ctx, uri, w, h) ?: run { c.drawColor(0xFF1A1410.toInt()); return }
         val p = plan(ctx, w, h, uri, st, stil, ust)
         val hedefY = (p[2] + p[3]) / 2f
-        val f = yuz(b, uri)
+        val f = yuz(b, uri) ?: TAHMINI_YUZ // yüz bulunamazsa portre fotoğrafında başın olağan yeri
         var olcek = max(w / b.width.toFloat(), h / b.height.toFloat())
         val ox: Float; val oy: Float
         if (f != null) {
@@ -516,7 +518,7 @@ object Cizici {
         val p = plan(ctx, w, h, uri, st, stil, ust); val bt = p[0]; val bb = p[1]
         val kp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x88FFFFFF.toInt(); textSize = u * .024f; textAlign = Paint.Align.CENTER }
         val kunye = "Atatürk" + (if (foto.yil.isNotBlank()) ", ${foto.yil}" else "") + " · Wikimedia Commons · YZ ile renklendirildi"
-        if (stil == Store.SAAT_YOK) { c.drawText(kunye, w / 2f, h * .605f, kp); if (s != null) sozBlok(c, w, u, s, st, tema, h * .62f, h * .855f); return }
+        if (stil == Store.SAAT_YOK) { c.drawText(kunye, w / 2f, p[3] + h * .005f, kp); if (s != null) sozBlok(c, w, u, s, st, tema, p[3] + h * .02f, if (st.telSaat == 0) h * .88f else h * .855f); return }
         c.drawText(kunye, w / 2f, if (ust) bb + u * .04f else bt - u * .02f, kp)
         saatGrubu(c, w, h, w / 2f, (bt + bb) / 2f) { saatBandi(it, w, u, bt, bb, tema, stil, cal) }
         if (s != null) sozBlok(c, w, u, s, st, tema, if (ust) maxOf(h * .62f, bb + u * .09f) else bb + u * .05f, h * .855f)
