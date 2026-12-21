@@ -84,6 +84,9 @@ jobs:
             adb shell input tap 418 2215; sleep 5; adb exec-out screencap -p > 63_uc_tus_sekme_degisti.png
             adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --ei sayfa 1 --es isaretle 0,1; sleep 8; adb exec-out screencap -p > 61_uc_tus_coklu_secim.png
             adb shell am start -S -n com.bizozdenkiz.kilit/.MainActivity --ei sayfa 1 --ez duzenle true; sleep 8; adb exec-out screencap -p > 62_uc_tus_elle_duzenle.png
+            bash .github/dokun.sh "Tümüne"; sleep 3; adb exec-out screencap -p > 71_kapsam_secimi.png
+            bash .github/dokun.sh ".*Yalnız Atatürk fotoğrafları.*"; sleep 1; adb exec-out screencap -p > 72_kapsam_uygulandi.png
+            adb shell am start -S -n com.bizozdenkiz.kilit/.MainActivity --ez widgetTest true; sleep 10; adb exec-out screencap -p > 70_widgetlar.png
             adb logcat -d | grep -iE "AndroidRuntime|FATAL|mlkit|segment" | tail -60 > logcat.txt; true
       - uses: actions/upload-artifact@v4
         with:
