@@ -15,8 +15,8 @@ liste = [l.rstrip('\n').split('\t') for l in open(GIRIS + '/liste.tsv', encoding
 
 os.makedirs('/tmp/yeni', exist_ok=True)
 satirlar = ['# dosya\tbaslik\tyil\tlisans\tkaynak']
-for yeni, kaynak in liste:
-    img = cv2.imread(os.path.join(GIRIS, yeni.replace('.jpg', '.png')), cv2.IMREAD_COLOR)
+for yeni, girdi, kaynak in liste:
+    img = cv2.imread(os.path.join(GIRIS, girdi), cv2.IMREAD_COLOR)
     if img is None: print('yok', yeni); continue
     net, _ = m2.enhance(img, outscale=2)
     h, w = net.shape[:2]; k = GEN / w
