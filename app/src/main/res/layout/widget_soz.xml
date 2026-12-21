@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/kok" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:gravity="center" android:padding="16dp" android:background="@drawable/widget_zemin">
+    <TextView android:id="@+id/soz" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:gravity="center" android:textColor="#FFFFFFFF" android:textSize="15sp" android:fontFamily="serif"
+        android:maxLines="5" android:ellipsize="end" android:text="Yurtta sulh, cihanda sulh." />
+    <TextView android:id="@+id/kisi" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="6dp" android:gravity="center" android:textColor="#CCD4AF37" android:textSize="11sp"
+        android:maxLines="1" android:ellipsize="end" android:text="— Mustafa Kemal Atatürk" />
+</LinearLayout>
