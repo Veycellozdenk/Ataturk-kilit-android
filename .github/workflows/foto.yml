@@ -187,3 +187,29 @@ jobs:
           cp o/ataturk/*.jpg app/src/main/assets/ataturk/
           git config user.name github-actions; git config user.email github-actions@users.noreply.github.com
           git add -A app/src/main/assets/ataturk && git commit -m "Onarılmış (çizik/katlanma/gren) netleştirilmiş Atatürk fotoğrafları (onar-$N)" && git push
+  renkli4k:
+    if: contains(github.event.head_commit.message, '[renkli4k]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    permissions: { contents: write, actions: write }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.10' }
+      - name: Kurulum
+        run: |
+          pip install torch==2.2.0 torchvision==0.17.0 --index-url https://download.pytorch.org/whl/cpu
+          pip install "numpy<2" opencv-python-headless pillow basicsr realesrgan
+          B=$(python -c "import os,importlib.util as u;print(os.path.dirname(u.find_spec('basicsr').origin))")
+          sed -i 's/torchvision.transforms.functional_tensor/torchvision.transforms.functional/' $B/data/degradations.py
+          mkdir -p /tmp/w && wget -q -O /tmp/w/RealESRGAN_x2plus.pth https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.1/RealESRGAN_x2plus.pth
+      - name: 4K'ya büyüt ve APK'ya koy
+        run: python .github/renkli4k.py
+      - uses: actions/upload-artifact@v4
+        with: { name: renkli-kolaj, path: out/renkli_kolaj.jpg }
+      - name: Kaydet ve APK derlemesini başlat
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          git config user.name github-actions; git config user.email github-actions@users.noreply.github.com
+          git add -A app/src/main/assets && git commit -m "Renkli 4K Atatürk görselleri; eski fotoğraflar ve saatli sahneler kaldırıldı" && git push
+          gh workflow run apk.yml --ref main

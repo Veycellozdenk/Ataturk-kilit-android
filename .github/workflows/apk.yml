@@ -4,7 +4,7 @@ permissions:
   contents: write
 jobs:
   build:
-    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[apk]')
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[apk]') || contains(github.event.head_commit.message, '[derle]')
     runs-on: ubuntu-latest
     outputs:
       etiket: v1.0.${{ github.run_number }}
@@ -20,18 +20,25 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: ataturk-kilit-apk, path: AtaturkKilit.apk }
       - uses: softprops/action-gh-release@v2
+        if: ${{ !contains(github.event.head_commit.message, '[derle]') }}
         with:
           tag_name: v1.0.${{ github.run_number }}
           name: Atatürk Kilit v1.0 (derleme ${{ github.run_number }})
           files: AtaturkKilit.apk
   ekran:
     needs: build
+    if: ${{ !contains(github.event.head_commit.message, '[derle]') }}
     runs-on: ubuntu-latest
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { name: ataturk-kilit-apk }
+      - name: Önceki sürüm (güncelleme testi)
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          T=$(gh api "repos/${{ github.repository }}/releases?per_page=10" --jq '[.[] | select(.tag_name | startswith("v1.0.")) | .tag_name][1]')
+          echo "onceki: $T"; gh release download "$T" -R ${{ github.repository }} -p AtaturkKilit.apk -O eski.apk || true
       - name: KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -45,50 +52,37 @@ jobs:
           profile: pixel_6
           disable-animations: true
           script: |
+            adb install eski.apk || true; adb shell am start -S -n com.bizozdenkiz.kilit/.MainActivity --ei sayfa 1; sleep 10; adb exec-out screencap -p > 00_eski_surum_gorseller.png
             adb install -r AtaturkKilit.apk
             adb shell settings put secure immersive_mode_confirmations confirmed
             adb shell locksettings set-disabled false; adb shell settings put system screen_off_timeout 600000
-            adb shell am start -S -n com.bizozdenkiz.kilit/.MainActivity --ei uiTema 0 --ei sayfa 0; sleep 8; adb exec-out screencap -p > 01_ana_sayfa.png
-            adb shell am start -S -n com.bizozdenkiz.kilit/.MainActivity --ei uiTema 0 --ei sayfa 3; sleep 7; adb exec-out screencap -p > 02_ayarlar.png
-            adb shell input swipe 540 2000 540 500 500; sleep 3; adb exec-out screencap -p > 03_ayarlar_kaydir.png
-            for s in 1 2 3 4; do adb shell am start -S -n com.bizozdenkiz.kilit/.MainActivity --ei tamEkranTema 0 --ei gorsel $((s*9-5)) --ei soz $((s*7)) --ei saat $s; sleep 6; adb exec-out screencap -p > 1${s}_foto_saat_stili.png; done
-            for g in 47 50 53 56; do adb shell am start -S -n com.bizozdenkiz.kilit/.MainActivity --ei tamEkranTema 0 --ei gorsel $g --ei soz $g; sleep 6; adb exec-out screencap -p > 2_sahne_$g.png; done
-            adb shell am start -S -n com.bizozdenkiz.kilit/.MainActivity --ei secGorsel 2 --ez uygula true; sleep 10; adb shell input keyevent 26; sleep 2; adb shell input keyevent 224; sleep 4; adb exec-out screencap -p > 31_kilit_sabit_foto.png; adb shell wm dismiss-keyguard; sleep 2
-            adb shell am start -S -n com.bizozdenkiz.kilit/.MainActivity --ei secGorsel 48 --ez uygula true; sleep 10; adb shell input keyevent 26; sleep 2; adb shell input keyevent 224; sleep 4; adb exec-out screencap -p > 32_kilit_sabit_sahne.png; adb shell wm dismiss-keyguard; sleep 2
-            adb shell am start -S -n com.bizozdenkiz.kilit/.MainActivity --ei secGorsel 10 --ei saatStili 2; sleep 5; adb shell input keyevent 3; sleep 2
-            for x in 0:1:2 5:2:2 12:4:2 20:3:2 30:1:1 40:2:0 46:0:2 47:1:2 51:1:2 55:1:2 57:1:2 60:1:2 62:1:2 65:1:2 67:1:2 68:1:2 69:1:2 70:1:2 71:1:2 72:1:2; do g=${x%%:*}; r=${x#*:}; s=${r%%:*}; b=${r#*:}; adb shell am start -S -n com.bizozdenkiz.kilit/.MainActivity --ei tamEkranTema 0 --ei gorsel $g --ei soz $g --ei saat $s --ei saatBoyut $b; sleep 6; adb exec-out screencap -p > m_${g}_${s}_${b}.png; done
-            for g in $(seq 0 46); do adb shell am start -S -n com.bizozdenkiz.kilit/.MainActivity --ei tamEkranTema 0 --ei gorsel $g --ei soz $g --ei saat 1 --ei saatBoyut 2; sleep 5; adb exec-out screencap -p > f_$g.png; done
-            adb shell am start -a android.service.wallpaper.CHANGE_LIVE_WALLPAPER --ecn android.service.wallpaper.extra.LIVE_WALLPAPER_COMPONENT com.bizozdenkiz.kilit/.ParallaxDuvar; sleep 8; adb exec-out screencap -p > 40_canli_onizleme.png
-            bash .github/dokun.sh "Set wallpaper"; sleep 4; adb exec-out screencap -p > 41_canli_secim.png
-            bash .github/dokun.sh "Home screen and lock screen"; sleep 6; adb shell input keyevent 3; sleep 5; adb exec-out screencap -p > 42_canli_ana_ekran.png
-            adb shell input keyevent 26; sleep 2; adb shell input keyevent 224; sleep 5; adb exec-out screencap -p > 43_canli_kilit_ekrani.png; adb shell wm dismiss-keyguard; sleep 2
-            adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --ez kilitSaati true; sleep 4; adb shell input keyevent 3; sleep 2; adb shell input keyevent 26; sleep 2; adb shell input keyevent 224; sleep 5; adb exec-out screencap -p > 44_canli_kilit_uygulama_saatli.png
-            adb shell wm dismiss-keyguard; sleep 2; adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --ei secGorsel 13 --ei saatStili 2; sleep 4; adb shell input keyevent 3; sleep 3; adb shell input keyevent 26; sleep 2; adb shell input keyevent 224; sleep 6; adb exec-out screencap -p > 45_kilitli_foto_analog.png
-            adb shell wm dismiss-keyguard; sleep 2; adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --ei secGorsel 4 --ei saatStili 1; sleep 4; adb shell input keyevent 3; sleep 3; adb shell input keyevent 26; sleep 2; adb shell input keyevent 224; sleep 6; adb exec-out screencap -p > 46_kilitli_foto_dijital.png
-            adb shell wm dismiss-keyguard; sleep 2; adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --ei secGorsel 48; sleep 4; adb shell input keyevent 3; sleep 3; adb shell input keyevent 26; sleep 2; adb shell input keyevent 224; sleep 6; adb exec-out screencap -p > 47_kilitli_sahne_canli_ibre.png
-            adb shell wm dismiss-keyguard; sleep 2; adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --ei secGorsel 53; sleep 4; adb shell input keyevent 3; sleep 3; adb shell input keyevent 26; sleep 2; adb shell input keyevent 224; sleep 6; adb exec-out screencap -p > 48_kilitli_sahne_2.png
-            adb shell settings put secure lockscreen_use_double_line_clock 0
-            adb shell wm dismiss-keyguard; sleep 2; adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --ei telSaat 1 --ei secGorsel 13 --ei saatStili 2; sleep 4; adb shell input keyevent 3; sleep 3; adb shell input keyevent 26; sleep 2; adb shell input keyevent 224; sleep 6; adb exec-out screencap -p > 49_kucuk_saat_foto_analog.png
-            adb shell wm dismiss-keyguard; sleep 2; adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --ei secGorsel 4 --ei saatStili 1; sleep 4; adb shell input keyevent 3; sleep 3; adb shell input keyevent 26; sleep 2; adb shell input keyevent 224; sleep 6; adb exec-out screencap -p > 50_kucuk_saat_foto_dijital.png
-            adb shell wm dismiss-keyguard; sleep 2; adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --ei secGorsel 57; sleep 4; adb shell input keyevent 3; sleep 3; adb shell input keyevent 26; sleep 2; adb shell input keyevent 224; sleep 6; adb exec-out screencap -p > 51_kucuk_saat_yeni_sahne_1.png
-            adb shell wm dismiss-keyguard; sleep 2; adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --ei secGorsel 63; sleep 4; adb shell input keyevent 3; sleep 3; adb shell input keyevent 26; sleep 2; adb shell input keyevent 224; sleep 6; adb exec-out screencap -p > 52_kucuk_saat_yeni_sahne_7.png
-            adb shell wm dismiss-keyguard; sleep 2; adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --ei secGorsel 66; sleep 4; adb shell input keyevent 3; sleep 3; adb shell input keyevent 26; sleep 2; adb shell input keyevent 224; sleep 6; adb exec-out screencap -p > 53_kucuk_saat_yeni_sahne_10.png
-            adb shell wm dismiss-keyguard; sleep 2; adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --ei secGorsel 67; sleep 4; adb shell input keyevent 3; sleep 3; adb shell input keyevent 26; sleep 2; adb shell input keyevent 224; sleep 6; adb exec-out screencap -p > 55_kucuk_saat_cerceve_1.png
-            adb shell wm dismiss-keyguard; sleep 2; adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --ei secGorsel 70; sleep 4; adb shell input keyevent 3; sleep 3; adb shell input keyevent 26; sleep 2; adb shell input keyevent 224; sleep 6; adb exec-out screencap -p > 56_kucuk_saat_cerceve_4.png
-            adb shell wm dismiss-keyguard; sleep 2; adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --ei secGorsel 30; sleep 4; adb shell input keyevent 3; sleep 3; adb shell input keyevent 26; sleep 2; adb shell input keyevent 224; sleep 6; adb exec-out screencap -p > 57_kucuk_saat_foto_31.png
-            adb shell wm dismiss-keyguard; sleep 2; adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --ei secGorsel 67 --ez degistir true; sleep 5; adb shell input keyevent 3; sleep 3
-            for n in 1 2 3 4; do adb shell input keyevent 26; sleep 3; adb shell input keyevent 224; sleep 5; adb exec-out screencap -p > 58_kilit_dongu_$n.png; done
-            adb shell settings put system screen_off_timeout 600000; adb shell wm dismiss-keyguard; sleep 2; adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --ez kilitResmi true --ez xiaomiDuzen true; sleep 3; adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --ei secGorsel 30 --ez degistir true; sleep 6; adb shell input keyevent 3; sleep 3
-            for n in 1 2; do adb shell input keyevent 26; sleep 3; adb shell input keyevent 224; sleep 5; adb exec-out screencap -p > 59_xiaomi_kilit_resmi_$n.png; sleep 62; adb exec-out screencap -p > 59_xiaomi_kilit_resmi_${n}_1dk_sonra.png; done
-            adb shell wm dismiss-keyguard; sleep 2; adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --ei sayfa 1; sleep 6; adb exec-out screencap -p > 60_gorseller_sayfasi.png; adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --ei sayfa 2; sleep 6; adb exec-out screencap -p > 61_sozler_sayfasi.png; adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --ei sayfa 0 --ei secGorsel 24; sleep 8; adb exec-out screencap -p > 62_ana_xiaomi_onizleme.png; adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --ez xiaomiDuzen false; sleep 3; adb shell wm dismiss-keyguard; sleep 1; adb shell input keyevent 26; sleep 3; adb shell input keyevent 224; sleep 5; adb exec-out screencap -p > 63_kilit_resmi_xiaomi_duzeni_kapali.png; adb shell wm dismiss-keyguard; sleep 2; adb shell pm grant com.bizozdenkiz.kilit android.permission.POST_NOTIFICATIONS || true; adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --ez kilitResmi true --ez xiaomiDuzen false --ez saatServisi true --ez statikDuvar true; sleep 8; adb shell input keyevent 3; sleep 2; adb shell input keyevent 26; sleep 150; adb shell input keyevent 224; sleep 4; adb exec-out screencap -p > 64_kilit_150sn_ekran_kapali_sonra.png; adb shell wm dismiss-keyguard; sleep 2; adb shell cmd statusbar expand-notifications; sleep 3; adb exec-out screencap -p > 65_bildirim_saat_servisi.png; adb shell cmd statusbar collapse; sleep 1; adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --ez kilitResmi false --ei sayfa 0 --ei secGorsel 24 --ez duzenle true; sleep 8; adb exec-out screencap -p > 66_elle_duzenle.png; adb shell input swipe 540 1500 300 700 900; sleep 2; adb shell input swipe 540 1000 540 1000 300; sleep 1; adb exec-out screencap -p > 67_saat_suruklendi.png; adb shell input keyevent 4; sleep 2; adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --ei secGorsel 24 --es serbest 0.33,0.30,0.75 --ez kilitResmi true --ez xiaomiDuzen false; sleep 6; adb shell input keyevent 3; sleep 2; adb shell input keyevent 26; sleep 3; adb shell input keyevent 224; sleep 5; adb exec-out screencap -p > 68_kilit_saat_elle_tasindi.png; adb shell wm dismiss-keyguard; sleep 2; adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --ei secGorsel 24 --es serbest x; sleep 3; adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --ei sayfa 0 --ei secGorsel 24 --ez kilitResmi true --ez xiaomiDuzen true --es serbestSoz 0.5,0.45,0.8; sleep 6; adb exec-out screencap -p > 69_ana_soz_elle_tasindi.png; adb shell am start -a android.service.wallpaper.CHANGE_LIVE_WALLPAPER --ecn android.service.wallpaper.extra.LIVE_WALLPAPER_COMPONENT com.bizozdenkiz.kilit/.ParallaxDuvar || true; sleep 8; adb exec-out screencap -p > 70_parallax_ayarla_ekrani.png; adb shell input keyevent 4; sleep 2; adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --ei sayfa 0 --es serbestSoz x --ez duzenle true; sleep 8; adb exec-out screencap -p > 71_elle_duzenle_xiaomi.png; adb shell input swipe 540 1700 540 1000 900; sleep 2; adb exec-out screencap -p > 72_soz_suruklendi.png; adb shell input keyevent 4; sleep 2
-            adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --ei telSaat 0 --ez kilitResmi true --ez xiaomiDuzen true --ez saatServisi true --es serbestSoz x --ez uygula true; sleep 6; adb shell input keyevent 3; sleep 2; adb shell input keyevent 26; sleep 3; adb shell input keyevent 224; sleep 6; adb exec-out screencap -p > 73_kilit_telefon_saati_ortada.png; adb shell wm dismiss-keyguard; sleep 2; adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --ez eskiDegisim true; sleep 4; adb shell input keyevent 3; sleep 2; adb shell input keyevent 26; sleep 3; adb shell input keyevent 224; sleep 8; adb exec-out screencap -p > 74_kilit_saat_basi_degisti.png; adb shell wm dismiss-keyguard; sleep 2
-            adb shell am start -S -n com.bizozdenkiz.kilit/.MainActivity --ei tamEkranTema 0 --ez onizleme true; sleep 6; adb exec-out screencap -p > 75_tam_ekran_onizleme.png; adb shell input keyevent 4; sleep 2; adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --ez kilitResmi true --ez xiaomiDuzen true --ez uygula true; sleep 6; adb shell input keyevent 3; sleep 2; adb shell input keyevent 26; sleep 3; adb shell input keyevent 224; sleep 6; adb exec-out screencap -p > 76_simdi_uygula_sonra_kilit.png; adb shell wm dismiss-keyguard; sleep 2
-            adb shell am start -a android.service.wallpaper.CHANGE_LIVE_WALLPAPER --ecn android.service.wallpaper.extra.LIVE_WALLPAPER_COMPONENT com.bizozdenkiz.kilit/.ParallaxDuvar || true; sleep 8; adb shell input tap 540 2248; sleep 3; adb shell input tap 540 1353; sleep 6; adb exec-out screencap -p > 77_parallax_kur_sonrasi.png; adb shell input keyevent 3; sleep 5; adb exec-out screencap -p > 78_ana_ekran_parallax_duz.png; adb emu sensor set acceleration 6:7.5:2 || true; sleep 0.6; adb exec-out screencap -p > 79_ana_ekran_parallax_egik.png; adb emu sensor set acceleration -6:7.5:2 || true; sleep 0.6; adb exec-out screencap -p > 79b_ana_ekran_parallax_ters_egik.png; adb emu sensor set acceleration 0:9.8:0 || true; sleep 1; adb shell am start -S -n com.bizozdenkiz.kilit/.MainActivity --ez uygula true; sleep 6; adb exec-out screencap -p > 80_simdi_uygula_uyari_yok.png; adb shell input keyevent 3; sleep 2
-            adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --ez kilitResmi false; sleep 3
-            adb shell settings put secure lockscreen_use_double_line_clock 1
-            adb shell wm dismiss-keyguard; sleep 2; adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --ei telSaat 0 --ei secGorsel 59; sleep 4; adb shell input keyevent 3; sleep 3; adb shell input keyevent 26; sleep 2; adb shell input keyevent 224; sleep 6; adb exec-out screencap -p > 54_buyuk_saat_yeni_sahne_3.png
+            adb shell am start -S -n com.bizozdenkiz.kilit/.MainActivity --ez kilitResmi true --ez xiaomiDuzen true --ei sayfa 1; sleep 10; adb exec-out screencap -p > 01_guncelleme_sonrasi_gorseller.png
+            adb shell input swipe 540 1900 540 600 500; sleep 3; adb exec-out screencap -p > 02_gorseller_izgara.png
+            adb shell input swipe 540 1900 540 600 500; sleep 3; adb exec-out screencap -p > 02b_gorseller_izgara_alt.png
+            adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --ei sayfa 0 --ei secGorsel 0; sleep 10; adb exec-out screencap -p > 03_ana_sayfa.png; bash .github/egik.sh 04_ana_onizleme
+            for g in $(seq 0 30); do adb shell am start -S -n com.bizozdenkiz.kilit/.MainActivity --ei tamEkranTema 0 --ez onizleme true --ei gorsel $g --ei soz $g; sleep 5; adb exec-out screencap -p > f_$g.png; done
+            adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --ei sayfa 1 --es isaretle 0,1,2; sleep 8; adb exec-out screencap -p > 10_coklu_secim_3_isaretli.png
+            bash .github/dokun.sh "🗑 Sil"; sleep 3; adb exec-out screencap -p > 11_toplu_sil_onay.png
+            bash .github/dokun.sh "Sil"; sleep 4; adb exec-out screencap -p > 12_toplu_sil_sonrasi.png
+            adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --ei sayfa 1; sleep 7; bash .github/dokun.sh "⬜ Hiçbirini seçme"; sleep 4; adb exec-out screencap -p > 13_hicbirini_secme.png
+            adb shell input swipe 540 1900 540 700 500; sleep 3; adb exec-out screencap -p > 13b_hicbirini_secme_izgara.png
+            adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --ei sayfa 1; sleep 7; bash .github/dokun.sh "✅ Hepsini seç"; sleep 4; adb shell input swipe 540 1900 540 700 500; sleep 3; adb exec-out screencap -p > 14_hepsini_sec_izgara.png
+            adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --ei sayfa 1; sleep 7; bash .github/dokun.sh "☑️ Çoklu seç / toplu sil"; sleep 3; adb shell input swipe 540 1900 540 700 500; sleep 2; adb shell input tap 200 1000; sleep 1; adb shell input tap 540 1000; sleep 2; adb exec-out screencap -p > 15_coklu_secim_dokunarak.png
+            bash .github/dokun.sh "Bitti"; sleep 3
+            adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --es ekleTest ataturk/renkli05.jpg --ei sayfa 0; sleep 12; adb exec-out screencap -p > 20_eklenen_foto_onizleme.png; bash .github/egik.sh 21_eklenen_foto
+            adb shell am start -a android.service.wallpaper.CHANGE_LIVE_WALLPAPER --ecn android.service.wallpaper.extra.LIVE_WALLPAPER_COMPONENT com.bizozdenkiz.kilit/.ParallaxDuvar; sleep 8; adb exec-out screencap -p > 30_parallax_kurulum.png; adb shell input tap 540 2248; sleep 3; adb shell input tap 540 1353; sleep 6
+            adb shell input keyevent 3; sleep 8; adb exec-out screencap -p > 31_ana_ekran_parallax.png; bash .github/egik.sh 32_ana_ekran_parallax
+            adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --ei secGorsel 3; sleep 4; adb shell input keyevent 3; sleep 8; adb exec-out screencap -p > 33_ana_ekran_parallax_foto3.png; bash .github/egik.sh 34_ana_ekran_parallax_foto3
+            adb shell input keyevent 26; sleep 3; adb shell input keyevent 224; sleep 6; adb exec-out screencap -p > 40_kilit_ekrani.png; adb shell wm dismiss-keyguard; sleep 2
+            adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --ei sayfa 3; sleep 6; for n in 1 2 3 4; do adb shell input swipe 540 1900 540 700 500; sleep 2; adb exec-out screencap -p > 50_ayarlar_$n.png; done
+            adb shell am start -S -n com.bizozdenkiz.kilit/.MainActivity --ei sayfa 0; sleep 8; adb exec-out screencap -p > 51_ana_sayfa_son.png
+            adb logcat -d | grep -iE "AndroidRuntime|FATAL|mlkit|segment" | tail -60 > logcat.txt; true
       - uses: actions/upload-artifact@v4
-        with: { name: ekran-goruntuleri, path: '*.png' }
+        with:
+          name: ekran-goruntuleri
+          path: |
+            *.png
+            logcat.txt
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.build.outputs.etiket }}
