@@ -472,7 +472,7 @@ object Cizici {
     private val TAHMINI_YUZ = RectF(.25f, .05f, .75f, .45f)
     @Volatile private var yuzTablo: Map<String, RectF>? = null
     /** Hazır Atatürk görsellerinde baş kutusu elle ölçülüp assets/ataturk/yuzler.tsv'de tutulur (yüz tanıma yandan/kalpaklı portrelerde yanılıyor). */
-    private fun hazirYuz(ctx: Context, uri: String): RectF? {
+    fun hazirYuz(ctx: Context, uri: String): RectF? {
         if (!uri.startsWith("asset:ataturk/")) return null
         val t = yuzTablo ?: runCatching { ctx.assets.open("ataturk/yuzler.tsv").bufferedReader(Charsets.UTF_8).readLines()
             .filter { it.isNotBlank() && !it.startsWith("#") }.mapNotNull { l -> val p = l.split('\t')
@@ -927,6 +927,7 @@ object Degistirici {
         val gl = st.gorseller(); val sl = st.sozler()
         if (ilerlet) { st.gIndex = st.sec(gl, { it.acik }, st.gorselRastgele, st.gIndex); st.sonDegisim = System.currentTimeMillis() }
         st.sozSec(gl, sl, ilerlet)
+        runCatching { Widgetlar.guncelle(ctx) }
         val (w, h) = ekranBoyu(ctx)
         // Sabit resimdeki saat ilerlemez: saat çizilmez (tarih çizilir). Canlı saat parallax modunda ve ekran koruyucuda.
         // Xiaomi kilit resmi düzeninde ana ve kilit ekranına da önizlemedeki çizim basılır (eski kartlı yerleşim değil).
@@ -1533,6 +1534,7 @@ class MainActivity : AppCompatActivity() {
         if (intent.getBooleanExtra("uygula", false)) { st.hedef = Store.HEDEF_IKISI
             Thread { runCatching { Degistirici.uygula(this, false, elle = true) }; runOnUiThread { finish() } }.start(); return }
         if (intent.hasExtra("tamEkranTema")) { tamEkran(intent.getIntExtra("tamEkranTema", 0)); return }
+        if (intent.getBooleanExtra("widgetTest", false)) { widgetTest(); return }
         runCatching { Degistirici.zamanla(this) }; SaatServisi.guncelle(this)
         kur()
         if (intent.getBooleanExtra("duzenle", false)) st.gorseller().getOrNull(st.gIndex)?.let { gg -> window.decorView.post { duzenleyici(gg) } }
@@ -2130,12 +2132,10 @@ class MainActivity : AppCompatActivity() {
         if (benim) dl += dug("Fotoğraf") { modAyarla(1) }
         dl += dug("Sıfırla") { if (mod == 0) { merkez.forEach { (a, m) -> konum[a] = floatArrayOf(m[0] / bw, m[1] / bh, 1f); goster(a) } } else { kr[0] = 1f; kr[1] = .5f; kr[2] = .5f; fotoGoster() } }
         dl += dug("Tümüne") {
-            // Saat/takvim ve sözün bu yerini tüm görsellere uygular
-            val hepsi = st.gorseller()
-            AlertDialog.Builder(this).setTitle("Tüm görsellere uygulansın mı?").setMessage("Takvim ve sözün bu konumu ${hepsi.size} görselin hepsinde kullanılacak.")
-                .setNegativeButton("Vazgeç", null).setPositiveButton("Uygula") { _, _ ->
-                    hepsi.forEach { x -> konum["saat"]?.let { st.kaydetSerbest(x.id, it) }; konum["soz"]?.let { st.kaydetSerbestSoz(x.id, it) } }
-                    d.dismiss(); yeniden(); Toast.makeText(this, "Tüm görsellere uygulandı", Toast.LENGTH_SHORT).show() }.show() }
+            // Saat/takvim ve sözün bu yeri seçilen görsel grubuna uygulanır (yalnız Atatürk fotoğrafları, yalnız sahneler, ...).
+            kapsamSec("Bu konum hangi görsellere uygulansın?") { l ->
+                l.forEach { x -> konum["saat"]?.let { st.kaydetSerbest(x.id, it) }; konum["soz"]?.let { st.kaydetSerbestSoz(x.id, it) } }
+                d.dismiss(); yeniden(); Toast.makeText(this, "${l.size} görsele uygulandı", Toast.LENGTH_SHORT).show() } }
         dl += dug("Vazgeç") { d.dismiss() }
         dl += dug("Kaydet") {
             fun ayni(a: String): Boolean { val m = merkez[a] ?: return true; val p = konum[a] ?: return true
@@ -2154,17 +2154,44 @@ class MainActivity : AppCompatActivity() {
     private fun yerlesimDialog(g: Gorsel) {
         val y = st.yerlesim(g.id)
         val ops = arrayOf("✋ Elle düzenle (sürükle, büyüt/küçült)", "Saat konumu: ${Cizici.KONUM_AD[y[0].coerceIn(0, 3)]}", "Söz konumu: ${Cizici.KONUM_AD[y[1].coerceIn(0, 3)]}",
-            "Saat stili: ${if (y[2] < 0) "Genel ayar" else SAAT_AD[y[2].coerceIn(0, 4)]}", "Otomatiğe döndür")
+            "Saat stili: ${if (y[2] < 0) "Genel ayar" else SAAT_AD[y[2].coerceIn(0, 4)]}", "Otomatiğe döndür", "📋 Bu ayarları başka görsellere uygula")
         AlertDialog.Builder(this).setTitle(g.ad).setItems(ops) { _, w ->
             when (w - 1) {
                 -1 -> duzenleyici(g)
                 0 -> secDialog("Saat konumu", Cizici.KONUM_AD, y[0]) { y[0] = it; st.kaydetYerlesim(g.id, y); yeniden(); yerlesimDialog(g) }
                 1 -> secDialog("Söz konumu", Cizici.KONUM_AD, y[1]) { y[1] = it; st.kaydetYerlesim(g.id, y); yeniden(); yerlesimDialog(g) }
                 2 -> secDialog("Saat stili", listOf("Genel ayar") + SAAT_AD, y[2] + 1) { y[2] = it - 1; st.kaydetYerlesim(g.id, y); yeniden(); yerlesimDialog(g) }
-                else -> { st.kaydetYerlesim(g.id, intArrayOf(0, 0, -1)); st.kaydetSerbest(g.id, null); st.kaydetSerbestSoz(g.id, null); st.kaydetKirp(g.id, null); yeniden(); yerlesimDialog(g) }
+                3 -> { st.kaydetYerlesim(g.id, intArrayOf(0, 0, -1)); st.kaydetSerbest(g.id, null); st.kaydetSerbestSoz(g.id, null); st.kaydetKirp(g.id, null); yeniden(); yerlesimDialog(g) }
+                else -> kapsamSec("Saat stili, saat/söz konumu ve elle yer hangi görsellere uygulansın?") { l ->
+                    val sb = st.serbest(g.id); val ss = st.serbestSoz(g.id)
+                    l.forEach { x -> st.kaydetYerlesim(x.id, y.copyOf()); st.kaydetSerbest(x.id, sb); st.kaydetSerbestSoz(x.id, ss) }
+                    yeniden(); Toast.makeText(this, "${l.size} görsele uygulandı", Toast.LENGTH_SHORT).show() }
             } }
             .setPositiveButton("Önizle") { _, _ -> st.gIndex = st.gorseller().indexOfFirst { it.id == g.id }; sayfa = 0; kur() }
             .setNegativeButton("Kapat", null).show()
+    }
+
+    /** Test: üç widget'ın gerçek RemoteViews görünümünü ana ekrandaki boyutlarına yakın gösterir. */
+    private fun widgetTest() {
+        val kok = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(0xFF5A6B7D.toInt()); setPadding(px(16), px(60), px(16), px(16)) }
+        setContentView(ScrollView(this).apply { addView(kok) })
+        arka.execute {
+            val l = listOf(SozWidget.gorunum(this) to 120, SaatWidget.gorunum(this) to 150, FotoWidget.gorunum(this, 720, 400) to 200)
+            runOnUiThread { l.forEach { (rv, yd) -> runCatching { kok.addView(rv.apply(this, kok), LinearLayout.LayoutParams(MATCH_PARENT, px(yd)).apply { bottomMargin = px(16) }) }
+                .onFailure { kok.addView(TextView(this).apply { text = "HATA: $it"; setTextColor(Color.RED) }) } } }
+        }
+    }
+
+    /** Bir ayarın hangi görsel grubuna uygulanacağını sorar. */
+    private fun kapsamSec(baslik: String, f: (List<Gorsel>) -> Unit) {
+        val hepsi = st.gorseller()
+        val gruplar = listOf(
+            "🇹🇷 Yalnız Atatürk fotoğrafları" to hepsi.filter { it.uri?.startsWith("asset:ataturk/") == true },
+            "🕰️ Yalnız saatli/takvimli sahneler" to hepsi.filter { Sahneler.bul(this, it.uri) != null },
+            "📷 Yalnız benim eklediklerim" to hepsi.filter { benimMi(it) },
+            "🖼️ Tüm görseller" to hepsi).filter { it.second.isNotEmpty() }
+        AlertDialog.Builder(this).setTitle(baslik).setItems(gruplar.map { "${it.first} (${it.second.size})" }.toTypedArray()) { _, w -> f(gruplar[w].second) }
+            .setNegativeButton("Vazgeç", null).show()
     }
 
     private fun parallaxKur() {
@@ -2245,5 +2272,101 @@ class MainActivity : AppCompatActivity() {
         if (sag != null) r.addView(sag)
         grup.addView(r)
         if (!son) grup.addView(View(this).apply { setBackgroundColor(t.cerceve) }, LinearLayout.LayoutParams(MATCH_PARENT, maxOf(1, px(1) / 2)).apply { marginStart = px(54) })
+    }
+}
+
+// ---------- Ana ekran widget'ları ----------
+/** Üç widget: günün sözü, canlı saat + takvim yaprağı, fotoğraf + söz. Duvar kâğıdı değişince (ve en geç 30 dakikada bir) yenilenir. */
+object Widgetlar {
+    fun guncelle(ctx: Context) {
+        val m = android.appwidget.AppWidgetManager.getInstance(ctx)
+        fun ids(k: Class<*>) = runCatching { m.getAppWidgetIds(ComponentName(ctx, k)) }.getOrDefault(IntArray(0))
+        ids(SozWidget::class.java).forEach { runCatching { SozWidget.ciz(ctx, m, it) } }
+        ids(SaatWidget::class.java).forEach { runCatching { SaatWidget.ciz(ctx, m, it) } }
+        ids(FotoWidget::class.java).forEach { runCatching { FotoWidget.ciz(ctx, m, it) } }
+    }
+    fun ac(ctx: Context): android.app.PendingIntent = android.app.PendingIntent.getActivity(ctx, 11, Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
+    /** Duvar kâğıdındaki görsel ve söz (widget aynı sözü gösterir). */
+    fun simdiki(ctx: Context): Pair<Gorsel?, Soz?> { val st = Store(ctx); val gl = st.gorseller(); val sl = st.sozler(); return gl.getOrNull(st.gIndex) to sl.getOrNull(st.sIndex) }
+}
+
+class SozWidget : android.appwidget.AppWidgetProvider() {
+    override fun onUpdate(c: Context, m: android.appwidget.AppWidgetManager, ids: IntArray) { ids.forEach { runCatching { ciz(c, m, it) } } }
+    companion object {
+        fun ciz(c: Context, m: android.appwidget.AppWidgetManager, id: Int) = m.updateAppWidget(id, gorunum(c))
+        fun gorunum(c: Context): android.widget.RemoteViews {
+            val s = Widgetlar.simdiki(c).second
+            val v = android.widget.RemoteViews(c.packageName, R.layout.widget_soz)
+            v.setTextViewText(R.id.soz, s?.let { "“${it.metin}”" } ?: "Söz seçilmedi")
+            v.setTextViewText(R.id.kisi, s?.let { "— ${it.kisi}" } ?: "")
+            v.setOnClickPendingIntent(R.id.kok, Widgetlar.ac(c))
+            return v
+        }
+    }
+}
+
+class SaatWidget : android.appwidget.AppWidgetProvider() {
+    override fun onUpdate(c: Context, m: android.appwidget.AppWidgetManager, ids: IntArray) { ids.forEach { runCatching { ciz(c, m, it) } } }
+    companion object {
+        fun ciz(c: Context, m: android.appwidget.AppWidgetManager, id: Int) = m.updateAppWidget(id, gorunum(c))
+        fun gorunum(c: Context): android.widget.RemoteViews {
+            // Saat ve tarih TextClock ile kendiliğinden ilerler; burada yalnız söz satırı ve dokunma ayarlanır.
+            val s = Widgetlar.simdiki(c).second
+            val v = android.widget.RemoteViews(c.packageName, R.layout.widget_saat)
+            v.setTextViewText(R.id.soz, s?.let { "“${it.metin}” — ${it.kisi}" } ?: "")
+            v.setOnClickPendingIntent(R.id.kok, Widgetlar.ac(c))
+            return v
+        }
+    }
+}
+
+class FotoWidget : android.appwidget.AppWidgetProvider() {
+    override fun onUpdate(c: Context, m: android.appwidget.AppWidgetManager, ids: IntArray) { ids.forEach { ciz(c, m, it) } }
+    override fun onAppWidgetOptionsChanged(c: Context, m: android.appwidget.AppWidgetManager, id: Int, o: Bundle?) { ciz(c, m, id) }
+    companion object {
+        private val is_ = Executors.newSingleThreadExecutor()
+        fun ciz(c: Context, m: android.appwidget.AppWidgetManager, id: Int) {
+            val o = runCatching { m.getAppWidgetOptions(id) }.getOrNull()
+            val wd = (o?.getInt(android.appwidget.AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH) ?: 0).takeIf { it > 0 } ?: 320
+            val hd = (o?.getInt(android.appwidget.AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT) ?: 0).takeIf { it > 0 } ?: 180
+            // Widget resmi bağlayıcı (binder) sınırına sığsın diye 720 px genişlik ve RGB_565 (yaklaşık 0,9 MB'a kadar).
+            val w = 720; val h = (w * hd / wd.toFloat()).toInt().coerceIn(240, 620)
+            val app = c.applicationContext
+            is_.execute { runCatching { m.updateAppWidget(id, gorunum(app, w, h)) } }
+        }
+        fun gorunum(c: Context, w: Int, h: Int): android.widget.RemoteViews {
+            val (g, s) = Widgetlar.simdiki(c)
+            val v = android.widget.RemoteViews(c.packageName, R.layout.widget_foto)
+            v.setImageViewBitmap(R.id.foto, resim(c, g, s, w, h))
+            v.setOnClickPendingIntent(R.id.kok, Widgetlar.ac(c))
+            return v
+        }
+        /** Fotoğraf yüz ortalanarak kırpılır, alta koyu geçiş ve söz yazılır (köşeleri yerleşim yuvarlar). */
+        fun resim(c: Context, g: Gorsel?, s: Soz?, w: Int, h: Int): Bitmap {
+            val b = Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565); val cv = Canvas(b)
+            cv.drawColor(0xFF1D2B52.toInt())
+            val k = g?.uri?.let { Cizici.yukle(c, it, w, h) }
+            if (k != null) {
+                val olcek = max(w / k.width.toFloat(), h / k.height.toFloat())
+                val dw = k.width * olcek; val dh = k.height * olcek
+                val f = g?.uri?.let { Cizici.hazirYuz(c, it) } ?: RectF(.3f, .1f, .7f, .45f)
+                val ox = (w / 2f - f.centerX() * dw).coerceIn(w - dw, 0f)
+                val oy = (h * .38f - f.centerY() * dh).coerceIn(h - dh, 0f)
+                cv.drawBitmap(k, null, RectF(ox, oy, ox + dw, oy + dh), Paint(Paint.FILTER_BITMAP_FLAG))
+            }
+            cv.drawRect(0f, 0f, w.toFloat(), h.toFloat(), Paint().apply { shader = LinearGradient(0f, h * .35f, 0f, h.toFloat(), 0, 0xDD000000.toInt(), Shader.TileMode.CLAMP) })
+            if (s != null) {
+                val tp = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = w * .042f; typeface = Typeface.create(Typeface.SERIF, Typeface.NORMAL); setShadowLayer(6f, 0f, 2f, 0xAA000000.toInt()) }
+                val genis = (w * .88f).toInt()
+                val sl = StaticLayout.Builder.obtain("“${s.metin}”", 0, s.metin.length + 2, tp, genis).setAlignment(Layout.Alignment.ALIGN_CENTER).setMaxLines(4).setEllipsize(android.text.TextUtils.TruncateAt.END).build()
+                val kp = TextPaint(tp).apply { textSize = w * .028f; color = 0xDDFFFFFF.toInt() }
+                val kisi = StaticLayout.Builder.obtain("— ${s.kisi}", 0, s.kisi.length + 2, kp, genis).setAlignment(Layout.Alignment.ALIGN_CENTER).setMaxLines(1).build()
+                val alt = h - h * .07f - kisi.height
+                cv.save(); cv.translate((w - genis) / 2f, alt - sl.height - w * .012f); sl.draw(cv); cv.restore()
+                cv.save(); cv.translate((w - genis) / 2f, alt); kisi.draw(cv); cv.restore()
+            }
+            return b
+        }
     }
 }
