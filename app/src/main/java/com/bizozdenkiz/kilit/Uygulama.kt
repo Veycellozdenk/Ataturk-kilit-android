@@ -1300,12 +1300,19 @@ class ParallaxDuvar : WallpaperService() {
                         u = Cizici.ciz(ctx, ww, hh, g, s, st, saatCiz = saatli, katman = 2, kilit = kilitli)
                     }
                     // Derinlik: kişi ayrı katmana alınır (hareket kapalıysa gerek yok)
-                    val (a2, on) = if (hareket && st.derinlik) Derinlik.ayir(a) else a to null
-                    h.post { if (!hareket) egim.sifirla(); val eskiA = arkaB; val eskiU = ustB; val eskiO = onK
-                        arkaB = a2; ustB = u; onK = on; ciz()
-                        if (eskiA !== a2) eskiA?.recycle(); if (eskiU !== u) eskiU?.recycle(); if (eskiO?.bmp !== on?.bmp) eskiO?.bmp?.recycle() }
+                    // Önce derinliksiz resim hemen gösterilir (ekran açılınca/kilitte siyah kalmasın), kişi ayrımı sonra eklenir.
+                    val derin = hareket && st.derinlik
+                    if (derin) koy(a, u, null)
+                    // ayir bitmap'i yerinde değiştirdiği için ekrandaki resmin kopyası işlenir.
+                    val (a2, on) = if (derin) Derinlik.ayir(a.copy(Bitmap.Config.ARGB_8888, true)) else a to null
+                    koy(a2, u, on)
                 }
             }
+        }
+        private fun koy(a2: Bitmap, u: Bitmap, on: Derinlik.On?) {
+            h.post { if (!hareket) egim.sifirla(); val eskiA = arkaB; val eskiU = ustB; val eskiO = onK
+                arkaB = a2; ustB = u; onK = on; ciz()
+                if (eskiA !== a2) eskiA?.recycle(); if (eskiU !== u) eskiU?.recycle(); if (eskiO?.bmp !== on?.bmp) eskiO?.bmp?.recycle() }
         }
         private fun ciz() {
             val a = arkaB ?: return; val u = ustB ?: return
