@@ -29,5 +29,17 @@
         <receiver android:name=".Acilis" android:exported="true">
             <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /><action android:name="android.intent.action.MY_PACKAGE_REPLACED" /></intent-filter>
         </receiver>
+        <receiver android:name=".SozWidget" android:exported="true" android:label="@string/w_soz_ad">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_soz_bilgi" />
+        </receiver>
+        <receiver android:name=".SaatWidget" android:exported="true" android:label="@string/w_saat_ad">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_saat_bilgi" />
+        </receiver>
+        <receiver android:name=".FotoWidget" android:exported="true" android:label="@string/w_foto_ad">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_foto_bilgi" />
+        </receiver>
     </application>
 </manifest>
