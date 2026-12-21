@@ -573,11 +573,54 @@ object Cizici {
         if (s != null) sozBlok(c, w, u, s, st, tema, if (ust) maxOf(h * .62f, bb + u * .09f) else bb + u * .05f, h * .855f)
     }
 
+    /** Kullanıcı görseli (Galeri / Google Fotoğraflar) bir kez tam okunup uygulama klasörüne kopyalanır.
+     *  Bulut fotoğrafları bazen yarım akış veriyor; yarım JPEG'in alt kısmı siyah çizildiği için kopya yalnız dosya tamsa saklanır. */
+    fun yerelKopya(ctx: Context, u: String): java.io.File? {
+        if (!u.startsWith("content:")) return null
+        val dir = java.io.File(ctx.filesDir, "gorseller").apply { mkdirs() }
+        val f = java.io.File(dir, Integer.toHexString(u.hashCode()) + "_" + u.length)
+        if (f.length() > 0) return f
+        val b = runCatching { ctx.contentResolver.openInputStream(Uri.parse(u))?.use { it.readBytes() } }.getOrNull() ?: return null
+        if (!tamMi(b)) return null
+        runCatching { val t = java.io.File(dir, f.name + ".tmp"); t.writeBytes(b); if (!t.renameTo(f)) t.delete() }
+        return f.takeIf { it.length() > 0 }
+    }
+    /** JPEG'in sıkıştırılmış verisi bitiş işaretine (FF D9) kadar geliyorsa dosya tamdır. Segmentler tek tek geçilir;
+     *  böylece sonuna video eklenmiş "hareketli fotoğraf" JPEG'leri de tam sayılır. Diğer biçimler kontrol edilmez. */
+    fun tamMi(b: ByteArray): Boolean {
+        if (b.size < 64) return false
+        if (b[0] != 0xFF.toByte() || b[1] != 0xD8.toByte()) return true
+        var i = 2
+        while (i + 4 <= b.size) {
+            if (b[i] != 0xFF.toByte()) return true
+            val m = b[i + 1].toInt() and 0xFF
+            if (m == 0xFF) { i++; continue }
+            if (m == 0xD9) return true
+            val len = ((b[i + 2].toInt() and 0xFF) shl 8) or (b[i + 3].toInt() and 0xFF)
+            if (m != 0xDA) { i += 2 + len; continue }
+            var j = i + 2 + len; var sonraki = -1
+            while (j + 1 < b.size) {
+                if (b[j] == 0xFF.toByte()) {
+                    val n = b[j + 1].toInt() and 0xFF
+                    if (n == 0xD9) return true
+                    if (n != 0 && n != 0xFF && n !in 0xD0..0xD7) { sonraki = j; break }
+                }
+                j++
+            }
+            if (sonraki < 0) return false
+            i = sonraki
+        }
+        return false
+    }
+
     /** Görseli ekran boyutuna yakın örnekleme ile açar; hazır görseller APK içindeki assets klasöründen gelir. */
     fun yukle(ctx: Context, u: String, w: Int, h: Int): Bitmap? {
         val anahtar = "$u@$w"
         onbellek.get(anahtar)?.let { return it }
-        fun ac() = if (u.startsWith("asset:")) ctx.assets.open(u.removePrefix("asset:")) else ctx.contentResolver.openInputStream(Uri.parse(u))
+        // Galeriden eklenen görsel uygulama klasörüne tam kopyalanmışsa oradan okunur; kopya alınamadıysa (yarım geldi) çizilmez, sonra yeniden denenir.
+        val yerel = yerelKopya(ctx, u)
+        if (u.startsWith("content:") && yerel == null) return null
+        fun ac() = if (u.startsWith("asset:")) ctx.assets.open(u.removePrefix("asset:")) else if (yerel != null) yerel.inputStream() else ctx.contentResolver.openInputStream(Uri.parse(u))
         return runCatching {
             val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             ac()?.use { BitmapFactory.decodeStream(it, null, o) }
@@ -1413,7 +1456,10 @@ class MainActivity : AppCompatActivity() {
             runCatching { contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             l.add(Gorsel("u${System.nanoTime()}", u.lastPathSegment?.substringAfterLast('/')?.take(24) ?: "Görselim", u.toString(), -1))
         }
-        st.kaydetGorseller(l); st.gIndex = l.size - 1; yenile()
+        st.kaydetGorseller(l); st.gIndex = l.size - 1
+        // Seçilen görseller hemen uygulama klasörüne kopyalanır (kilit ekranı ve duvar kâğıdı yarım görsel çizmesin).
+        val kopyala = uris.map { it.toString() }
+        arka.execute { kopyala.forEach { runCatching { Cizici.yerelKopya(this, it) } }; runOnUiThread { yenile() } }
     }
 
     override fun onCreate(b: Bundle?) {
