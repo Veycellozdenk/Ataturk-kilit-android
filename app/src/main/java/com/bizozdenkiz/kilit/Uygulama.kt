@@ -107,6 +107,8 @@ class Store(private val ctx: Context) {
         }
         // Eski (eskitme görünümlü) Atatürk fotoğrafları ve hareketsiz saat/takvim sahneleri APK'dan kaldırıldı: kayıtlı listeden de silinir.
         // Kural: "asset:" ile başlayan ama artık APK'da olmayan her hazır görsel listeden çıkar; kullanıcının eklediği görseller dokunulmaz.
+        // v4: canlı ibreli saat/takvim sahneleri (yeni/alt/cer) geri geldi; v2-v3'te listeden silinenler bir kez yeniden eklenir.
+        if (p.getInt("varlikSurum", 0) in 2..3) p.edit().putStringSet("gorulen", (p.getStringSet("gorulen", emptySet()) ?: emptySet()).filterNot { it.startsWith("n") }.toSet()).apply()
         if (p.getInt("varlikSurum", 0) < VARLIK_SURUM) {
             p.getString("gorseller", null)?.let { s ->
                 val mevcut = yeniGorseller(ctx).map { it.uri }.toHashSet()
@@ -217,7 +219,7 @@ class Store(private val ctx: Context) {
     companion object {
         const val SAAT_YOK = 0; const val SAAT_DIJITAL = 1; const val SAAT_ANALOG = 2; const val SAAT_YAPRAK = 3; const val SAAT_DEV = 4
         /** Hazır görsel takımı değişince artar: eski hazır görseller kayıtlı listeden temizlenir. */
-        const val VARLIK_SURUM = 3
+        const val VARLIK_SURUM = 4
         const val HEDEF_KILIT = 0; const val HEDEF_ANA = 1; const val HEDEF_IKISI = 2
         val SAHNE_ADLARI = listOf("Sade: Ahşap", "Sade: Gece mavisi", "Sade: Eski kâğıt", "Sade: Al sancak", "Sade: Sis")
         /** Eski sabit saatli/takvimli sahneler kaldırıldı (v1.0 derleme 100+): liste boş. */
@@ -1404,7 +1406,10 @@ class MainActivity : AppCompatActivity() {
         ViewCompat.setOnApplyWindowInsetsListener(kok) { _, ins ->
             val s = ins.getInsets(WindowInsetsCompat.Type.systemBars())
             sayfaKutu.setPadding(px(18), s.top + px(14), px(18), s.bottom + px(130))
-            (menuView.layoutParams as FrameLayout.LayoutParams).bottomMargin = s.bottom + px(14); menuView.requestLayout(); ins }
+            (menuView.layoutParams as FrameLayout.LayoutParams).bottomMargin = s.bottom + px(14); menuView.requestLayout()
+            // Alttan tuşlu (3 tuşlu gezinme) telefonlarda çoklu seçim çubuğu da tuşların üstünde kalsın
+            secimCubugu?.let { cb -> (cb.layoutParams as? FrameLayout.LayoutParams)?.bottomMargin = s.bottom + px(14); cb.requestLayout() }
+            ins }
         setContentView(kok)
         sayfaCiz()
     }
@@ -1567,6 +1572,7 @@ class MainActivity : AppCompatActivity() {
         yatay(hap(if (secimModu) "✖ Çoklu seçimi kapat" else "☑️ Çoklu seç / toplu sil", secimModu) { secimModuAyarla(!secimModu) })
         val g = kart()
         satir(g, "🇹🇷", "Yalnızca Atatürk görselleri", deger("")) { topluAyarla({ it.uri?.startsWith("asset:ataturk/") == true }) }
+        satir(g, "🕰️", "Yalnızca saatli/takvimli sahneler", deger("")) { topluAyarla({ Sahneler.bul(this, it.uri) != null }) }
         satir(g, "📷", "Yalnızca benim eklediğim görseller", deger("")) {
             if (st.gorseller().none { benimMi(it) }) Toast.makeText(this, "Henüz eklediğiniz görsel yok: önce + Görsel ekle", Toast.LENGTH_LONG).show()
             else topluAyarla({ benimMi(it) }) }
@@ -1859,12 +1865,18 @@ class MainActivity : AppCompatActivity() {
         alan.addView(arkaIv, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)); alan.addView(fotoIv, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         adlar.forEach { alan.addView(ivler[it], FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)) }
         val dm = resources.displayMetrics
-        val vh0 = (dm.heightPixels - px(150)).coerceAtLeast(px(300)); val vw = (vh0 * bw / bh.toFloat()).toInt().coerceAtMost(dm.widthPixels); val vh = (vw * bh / bw.toFloat()).toInt()
+        val ri = ViewCompat.getRootWindowInsets(window.decorView)?.getInsets(WindowInsetsCompat.Type.systemBars())
+        val vh0 = (dm.heightPixels - px(150) - (ri?.top ?: 0) - (ri?.bottom ?: 0)).coerceAtLeast(px(300)); val vw = (vh0 * bw / bh.toFloat()).toInt().coerceAtMost(dm.widthPixels); val vh = (vw * bh / bw.toFloat()).toInt()
         kok.addView(alan, FrameLayout.LayoutParams(vw, vh, Gravity.CENTER_HORIZONTAL or Gravity.TOP).apply { topMargin = px(40) })
         val ipucu = TextView(this).apply { setTextColor(Color.WHITE); textSize = 13f; gravity = Gravity.CENTER }
         kok.addView(ipucu, FrameLayout.LayoutParams(MATCH_PARENT, px(34), Gravity.TOP).apply { topMargin = px(4) })
         val alt = LinearLayout(this).apply { setPadding(px(10), px(8), px(10), px(16)) }
         kok.addView(alt, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
+        ViewCompat.setOnApplyWindowInsetsListener(kok) { _, ins -> // alttan tuşlu telefonlarda Kaydet/Vazgeç tuşların altında kalmasın
+            val s = ins.getInsets(WindowInsetsCompat.Type.systemBars())
+            alt.setPadding(px(10), px(8), px(10), px(16) + s.bottom)
+            (ipucu.layoutParams as FrameLayout.LayoutParams).topMargin = px(4) + s.top; (alan.layoutParams as FrameLayout.LayoutParams).topMargin = px(40) + s.top
+            kok.requestLayout(); ins }
         val oran = vw / bw.toFloat()
         var mod = 0; var secili = "saat"
         val merkez = HashMap<String, FloatArray>()
