@@ -61,7 +61,7 @@ jobs:
             adb shell input swipe 540 1900 540 600 500; sleep 3; adb exec-out screencap -p > 02_gorseller_izgara.png
             adb shell input swipe 540 1900 540 600 500; sleep 3; adb exec-out screencap -p > 02b_gorseller_izgara_alt.png
             adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --ei sayfa 0 --ei secGorsel 0; sleep 10; adb exec-out screencap -p > 03_ana_sayfa.png; bash .github/egik.sh 04_ana_onizleme
-            for g in $(seq 0 30); do adb shell am start -S -n com.bizozdenkiz.kilit/.MainActivity --ei tamEkranTema 0 --ez onizleme true --ei gorsel $g --ei soz $g; sleep 5; adb exec-out screencap -p > f_$g.png; done
+            for g in $(seq 0 57); do adb shell am start -S -n com.bizozdenkiz.kilit/.MainActivity --ei tamEkranTema 0 --ez onizleme true --ei gorsel $g --ei soz $g; sleep 5; adb exec-out screencap -p > f_$g.png; done
             adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --ei sayfa 1 --es isaretle 0,1,2; sleep 8; adb exec-out screencap -p > 10_coklu_secim_3_isaretli.png
             bash .github/dokun.sh ".* Sil"; sleep 3; adb exec-out screencap -p > 11_toplu_sil_onay.png
             bash .github/dokun.sh "Sil"; sleep 4; adb exec-out screencap -p > 12_toplu_sil_sonrasi.png
@@ -77,6 +77,9 @@ jobs:
             adb shell input keyevent 26; sleep 3; adb shell input keyevent 224; sleep 6; adb exec-out screencap -p > 40_kilit_ekrani.png; adb shell wm dismiss-keyguard; sleep 2
             adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --ei sayfa 3; sleep 6; for n in 1 2 3 4; do adb shell input swipe 540 1900 540 700 500; sleep 2; adb exec-out screencap -p > 50_ayarlar_$n.png; done
             adb shell am start -S -n com.bizozdenkiz.kilit/.MainActivity --ei sayfa 0; sleep 8; adb exec-out screencap -p > 51_ana_sayfa_son.png
+            adb shell cmd overlay enable com.android.internal.systemui.navbar.threebutton; sleep 6; adb shell am start -S -n com.bizozdenkiz.kilit/.MainActivity --ei sayfa 0; sleep 8; adb exec-out screencap -p > 60_uc_tus_ana.png
+            adb shell am start -n com.bizozdenkiz.kilit/.MainActivity -f 0x10008000 --ei sayfa 1 --es isaretle 0,1; sleep 8; adb exec-out screencap -p > 61_uc_tus_coklu_secim.png
+            adb shell am start -S -n com.bizozdenkiz.kilit/.MainActivity --ei sayfa 1 --ez duzenle true; sleep 8; adb exec-out screencap -p > 62_uc_tus_elle_duzenle.png
             adb logcat -d | grep -iE "AndroidRuntime|FATAL|mlkit|segment" | tail -60 > logcat.txt; true
       - uses: actions/upload-artifact@v4
         with:
