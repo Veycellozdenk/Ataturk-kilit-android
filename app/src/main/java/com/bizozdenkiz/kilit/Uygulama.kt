@@ -346,15 +346,20 @@ object Cizici {
             return bmp
         }
         val sahne = if (st.sahneSaati) Sahneler.bul(ctx, g?.uri) else null
+        // Duvar saati üstte olan sahneler: telefonun saati ortadaysa sahne aşağı alınır, duvar saati onun altında kalır.
+        val asagi = sahne != null && tamZorla && st.telSaat == 0 && sahne.cy < .3f
         val analiz: FloatArray
+        var yer: FloatArray? = null // sahnenin ekrandaki yeri, ekrana oranla: [genişlik, yükseklik, x, y]
         if (katman != 2) {
-            val r = arkaPlan(ctx, c, w, h, g, sahne, kr)
+            val r = arkaPlan(ctx, c, w, h, g, sahne, kr, asagi)
+            if (r != null) yer = floatArrayOf(r[0] / w, r[1] / h, r[2] / w, r[3] / h)
             if (sahne != null && r != null) { cerceveFoto(ctx, c, sahne, r); sahneSaati(c, sahne, r, tema, ibre) }
             analiz = sakinlik(bmp)
             if (katman == 1) return bmp
         } else {
             val kb = Bitmap.createBitmap(maxOf(1, w / 6), maxOf(1, h / 6), Bitmap.Config.ARGB_8888)
-            arkaPlan(ctx, Canvas(kb), kb.width, kb.height, g, sahne, kr); analiz = sakinlik(kb); kb.recycle()
+            arkaPlan(ctx, Canvas(kb), kb.width, kb.height, g, sahne, kr, asagi)?.let { r -> yer = floatArrayOf(r[0] / kb.width, r[1] / kb.height, r[2] / kb.width, r[3] / kb.height) }
+            analiz = sakinlik(kb); kb.recycle()
         }
         val u = birim(w, h)
         val golge = Paint().apply { shader = LinearGradient(0f, 0f, 0f, h.toFloat(),
@@ -367,12 +372,16 @@ object Cizici {
         // Saati ve takvimi altta olan sahnelerde söz, eşyaların hemen üstündeki boş duvara konur (telefon saati ortada büyük değilse).
         // Saati ve takvimi altta olan sahnelerde üst kısım telefonun saatine bırakılır; söz eşyaların altındaki masaya sığdırılır.
         if (sahne != null && y[1] == 0) {
-            val altK = maxOf(sahne.cy + sahne.r * w / h, if (sahne.tr > sahne.tl) sahne.tb else 0f, if (sahne.fb > sahne.ft) sahne.fb else 0f)
-            var ustK = sahne.cy - sahne.r * w / h
-            if (sahne.tr > sahne.tl) ustK = minOf(ustK, sahne.tt)
-            if (sahne.fb > sahne.ft) ustK = minOf(ustK, sahne.ft)
-            val altB = maxOf(altK + .015f, .44f); val altBos = .855f - altB; val ustBos = ustK - .02f - .44f
-            if (altBos >= .08f && altBos >= ustBos) { if (s != null) sozBlok(c, w, u, s, st, tema, h * altB, h * .855f); return bmp }
+            val yr = yer ?: floatArrayOf(1f, 1f, 0f, 0f)
+            fun ey(v: Float) = yr[3] + v * yr[1]
+            val saatR = sahne.r * yr[0] * w / h
+            val altK = maxOf(ey(sahne.cy) + saatR, if (sahne.tr > sahne.tl) ey(sahne.tb) else 0f, if (sahne.fb > sahne.ft) ey(sahne.fb) else 0f)
+            var ustK = ey(sahne.cy) - saatR
+            if (sahne.tr > sahne.tl) ustK = minOf(ustK, ey(sahne.tt))
+            if (sahne.fb > sahne.ft) ustK = minOf(ustK, ey(sahne.ft))
+            val altS = if (asagi) .89f else .855f
+            val altB = maxOf(altK + .015f, .44f); val altBos = altS - altB; val ustBos = ustK - .02f - .44f
+            if (altBos >= .08f && altBos >= ustBos) { if (s != null) sozBlok(c, w, u, s, st, tema, h * altB, h * altS); return bmp }
             if (ustBos >= .08f) { if (s != null) sozBlok(c, w, u, s, st, tema, h * .44f, h * (ustK - .02f)); return bmp }
         }
         if (s != null) soz(c, w, h, u, s, st, tema, zk)
@@ -459,16 +468,20 @@ object Cizici {
             val k = (h - hedef) / ((1f - f.top) * b.height)
             olcek = maxOf(k, w / b.width.toFloat())
         }
+        // Yakın çekimde baş (saç üstünden çeneye) en çok .415h: çene söz kutusunun üstünde kalır, söz ağza binmez.
+        olcek = maxOf(minOf(olcek, h * .415f / (f.height() * b.height)), w / b.width.toFloat())
         val dw = b.width * olcek; val dh = b.height * olcek
         val ox = (w * .5f - f.centerX() * dw).coerceIn(minOf(w - dw, 0f), 0f)
-        val oy = if (dh < h - .5f) h - dh else (hedef - f.top * dh).coerceIn(minOf(h - dh, 0f), 0f)
+        var oy = hedef - f.top * dh
+        // Altta boşluk kalırsa fotoğraf, çene .73h'yi geçmeyecek kadar aşağı alınır; kalan boşluğu altDoldur kapatır.
+        if (oy + dh < h) oy += minOf(h - (oy + dh), h * .73f - (oy + f.bottom * dh)).coerceAtLeast(0f)
         val bas = RectF(ox + f.left * dw, oy + f.top * dh, ox + f.right * dw, oy + f.bottom * dh)
         val pay = h * .012f
         fun carpar(r: RectF) = RectF.intersects(RectF(r.left - pay, r.top - pay, r.right + pay, r.bottom + pay), bas)
         val yh = h * .15f; val yw = minOf(w * .4f, yh * .92f); val yh2 = h * .11f; val yw2 = yh2 * .92f
         val adaylar = listOf(RectF((w - yw) / 2f, h * .245f, (w + yw) / 2f, h * .245f + yh),
             RectF(w * .95f - yw2, h * .235f, w * .95f, h * .235f + yh2), RectF(w * .05f, h * .235f, w * .05f + yw2, h * .235f + yh2))
-        val sozUst = (bas.bottom + h * .015f).coerceIn(h * .58f, h * .74f); val sozAlt = h * .89f
+        val sozUst = (bas.bottom + h * .015f).coerceIn(h * .58f, h * .765f); val sozAlt = h * .89f
         val ust = adaylar.firstOrNull { !carpar(it) }
         val sonuc = if (ust != null) floatArrayOf(ox, oy, dw, dh, ust.left, ust.top, ust.width(), ust.height(), sozUst, sozAlt, w * .07f, w * .93f)
         else { val th = minOf(yh2, sozAlt - sozUst - h * .01f); val tw = th * .92f
@@ -528,7 +541,9 @@ object Cizici {
         if (stil == Store.SAAT_YOK && st.telSaat == 0) xiaomiGeo(ctx, w, h, uri)?.let { x ->
             val fp = Paint(Paint.FILTER_BITMAP_FLAG)
             c.drawBitmap(b, null, RectF(x[0], x[1], x[0] + x[2], x[1] + x[3]), fp)
-            if (x[1] > .5f) ustDoldur(c, b, w, h, x[0], x[1], x[2])
+            val basUst = (hazirYuz(ctx, uri) ?: TAHMINI_YUZ).top
+            if (x[1] > .5f) ustDoldur(c, b, w, x[0], x[1], x[2], (basUst * x[3] * .9f).coerceIn(h * .015f, h * .09f), basUst * .6f)
+            if (x[1] + x[3] < h - .5f) altDoldur(c, b, w, h, x[0], x[1] + x[3], x[2])
             c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), Paint().apply { shader = LinearGradient(0f, 0f, 0f, h.toFloat(),
                 intArrayOf(0x55000000, 0x00000000, 0x00000000, 0x99000000.toInt(), 0xD9000000.toInt()), floatArrayOf(0f, .2f, .55f, .75f, 1f), Shader.TileMode.CLAMP) })
             return }
@@ -567,20 +582,37 @@ object Cizici {
             intArrayOf(0x66000000, 0x00000000, 0x00000000, 0xA6000000.toInt(), 0xE6000000.toInt()), floatArrayOf(0f, .2f, .5f, .7f, 1f), Shader.TileMode.CLAMP) })
     }
 
-    /** Fotoğraf aşağı kaydırılınca üstte kalan boşluk: fotoğrafın üst şeridinin yatay renk geçişi; fotoğrafa yumuşakça kaynaşır (dikiş görünmez). */
-    private fun ustDoldur(c: Canvas, b: Bitmap, w: Int, h: Int, ox: Float, oy: Float, dw: Float) {
-        val sh = maxOf(2, (b.height * .04f).toInt())
-        val serit = Bitmap.createBitmap(b, 0, 0, b.width, sh)
-        val renk = Bitmap.createScaledBitmap(serit, 6, 1, true).also { if (it !== serit) serit.recycle() }
-        val gecis = oy + h * .09f
-        val fp = Paint(Paint.FILTER_BITMAP_FLAG)
-        val kat = c.saveLayer(0f, 0f, w.toFloat(), gecis, null)
-        c.drawBitmap(renk, null, RectF(ox, 0f, ox + dw, gecis), fp)
-        c.drawRect(0f, 0f, w.toFloat(), gecis, Paint().apply {
-            shader = LinearGradient(0f, oy, 0f, gecis, 0xFF000000.toInt(), 0x00000000, Shader.TileMode.CLAMP)
+    /** Görselin üst (ya da alt) şeridinin 6 noktalı yumuşak yatay renk geçişi. */
+    private fun kenarRengi(b: Bitmap, ust: Boolean, pay: Float): Bitmap {
+        val sh = (b.height * pay).toInt().coerceIn(2, b.height)
+        val serit = Bitmap.createBitmap(b, 0, if (ust) 0 else b.height - sh, b.width, sh)
+        val ara = Bitmap.createScaledBitmap(serit, 48, 4, true); if (serit !== b && serit !== ara) serit.recycle()
+        val renk = Bitmap.createScaledBitmap(ara, 6, 1, true); if (renk !== ara) ara.recycle()
+        return renk
+    }
+
+    /** Görsel aşağı kaydırılınca üstte kalan boşluk (0..oy) üst şeridin renkleriyle dolar ve [gecis] boyunca görsele kaynaşır.
+     *  Geçiş ve şerit başın üstünde biter: saç/kalpak solmaz, rengi yukarı akmaz. */
+    private fun ustDoldur(c: Canvas, b: Bitmap, w: Int, ox: Float, oy: Float, dw: Float, gecis: Float, serit: Float) {
+        val renk = kenarRengi(b, true, minOf(.04f, serit)); val son = oy + gecis
+        val kat = c.saveLayer(0f, 0f, w.toFloat(), son, null)
+        c.drawBitmap(renk, null, RectF(ox, 0f, ox + dw, son), Paint(Paint.FILTER_BITMAP_FLAG))
+        c.drawRect(0f, 0f, w.toFloat(), son, Paint().apply {
+            shader = LinearGradient(0f, oy, 0f, son, 0xFF000000.toInt(), 0x00000000, Shader.TileMode.CLAMP)
             xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) })
-        c.restoreToCount(kat)
-        renk.recycle()
+        c.restoreToCount(kat); renk.recycle()
+    }
+
+    /** Küçültülen yakın çekimin altında kalan boşluk (alt..h): alt şeridin renkleri, aşağı doğru koyulaşarak. */
+    private fun altDoldur(c: Canvas, b: Bitmap, w: Int, h: Int, ox: Float, alt: Float, dw: Float) {
+        val renk = kenarRengi(b, false, .03f); val bas = alt - h * .08f
+        val kat = c.saveLayer(0f, bas, w.toFloat(), h.toFloat(), null)
+        c.drawBitmap(renk, null, RectF(ox, bas, ox + dw, h.toFloat()), Paint(Paint.FILTER_BITMAP_FLAG))
+        c.drawColor(0x80000000.toInt())
+        c.drawRect(0f, bas, w.toFloat(), h.toFloat(), Paint().apply {
+            shader = LinearGradient(0f, bas, 0f, alt, 0x00000000, 0xFF000000.toInt(), Shader.TileMode.CLAMP)
+            xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) })
+        c.restoreToCount(kat); renk.recycle()
     }
 
     /** Tam ekran fotoğrafta saat/takvim ve söz: kartlar sözün hemen üstünde, saat "Üst" seçilirse saat üstte. */
@@ -656,11 +688,13 @@ object Cizici {
     }
 
     /** Görseli ekranı dolduracak şekilde çizer; sahnede saat ve takvim varsa ikisi de görünsün diye yatayda kaydırır. Dönüş: [genişlik, yükseklik, x, y]. */
-    private fun arkaPlan(ctx: Context, c: Canvas, w: Int, h: Int, g: Gorsel?, sahne: Sahneler.Yer? = null, kr: FloatArray? = null): FloatArray? {
+    private fun arkaPlan(ctx: Context, c: Canvas, w: Int, h: Int, g: Gorsel?, sahne: Sahneler.Yer? = null, kr: FloatArray? = null, asagi: Boolean = false): FloatArray? {
         val kaynak: Bitmap? = g?.uri?.let { u -> yukle(ctx, u, w, h) }
         if (kaynak != null) {
             var olcek = max(w / kaynak.width.toFloat(), h / kaynak.height.toFloat())
             if (kr != null && sahne == null) olcek *= kr[0].coerceIn(1f, 5f)
+            // Aşağı alınan sahne ekran genişliğine sığdırılıp alta yaslanır (en fazla .2h aşağı; duvar saati ~.25h'de başlar).
+            if (asagi) olcek = maxOf(w / kaynak.width.toFloat(), h * .8f / kaynak.height)
             val dw = kaynak.width * olcek; val dh = kaynak.height * olcek
             var ox = (w - dw) / 2
             if (sahne != null && dw > w) {
@@ -668,10 +702,11 @@ object Cizici {
                 val b = maxOf(sahne.cx + sahne.r, sahne.tr)
                 ox = (w / 2f - (a + b) / 2f * dw).coerceIn(w - dw, 0f)
             }
-            var oy = (h - dh) / 2
+            var oy = if (asagi) h - dh else (h - dh) / 2
             // Kullanıcının seçtiği görünen alan (elle düzenleme)
             if (kr != null && sahne == null) { ox = (w / 2f - kr[1] * dw).coerceIn(w - dw, 0f); oy = (h / 2f - kr[2] * dh).coerceIn(h - dh, 0f) }
             c.drawBitmap(kaynak, null, RectF(ox, oy, ox + dw, oy + dh), Paint(Paint.FILTER_BITMAP_FLAG))
+            if (asagi && oy > .5f) ustDoldur(c, kaynak, w, ox, oy, dw, h * .035f, .03f)
             return floatArrayOf(dw, dh, ox, oy)
         }
         val renkler = when (g?.sahne ?: 0) {
