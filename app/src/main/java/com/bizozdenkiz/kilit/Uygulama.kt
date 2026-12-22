@@ -1471,7 +1471,7 @@ class MainActivity : AppCompatActivity() {
         if (st.parallaxAcik) (sm?.getDefaultSensor(Sensor.TYPE_GRAVITY) ?: sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER))?.let { sm?.registerListener(dinleyici, it, SensorManager.SENSOR_DELAY_GAME) }
         // Saat isteniyor ama canlı duvar kâğıdımız kurulu değilse kilit ekranında saat görünmez: her açılışta bir kez hatırlat.
         val canli = runCatching { WallpaperManager.getInstance(this).wallpaperInfo?.packageName == packageName }.getOrDefault(false)
-        if (!canliSoruldu && !canli && !Degistirici.kilitResimli(this) && st.saatStili != Store.SAAT_YOK && !intent.hasExtra("tamEkranTema") && !intent.hasExtra("secGorsel") && !intent.hasExtra("sayfa") && !intent.hasExtra("uiTema") && !intent.hasExtra("kilitSaati")) {
+        if (!canliSoruldu && !canli && !Degistirici.kilitResimli(this) && !(Degistirici.xiaomiCizim(this) && st.xiaomiDuzen) && st.saatStili != Store.SAAT_YOK && !intent.hasExtra("tamEkranTema") && !intent.hasExtra("secGorsel") && !intent.hasExtra("sayfa") && !intent.hasExtra("uiTema") && !intent.hasExtra("kilitSaati")) {
             canliSoruldu = true
             AlertDialog.Builder(this).setTitle("Kilit ekranında saat görünmüyor")
                 .setMessage("Saat ve takvim kartları ile dönen ibreler yalnızca canlı duvar kâğıdında çizilir. Şu an telefonda sabit resim var.\n\nKurulum ekranında \"Ana ekran ve kilit ekranı\" seçin.")
@@ -1479,6 +1479,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
     private var canliSoruldu = false
+    private var parallaxSoruldu = false
     override fun onPause() { sm?.unregisterListener(dinleyici); super.onPause() }
     private var temaKutu: LinearLayout? = null
     private var sozKategori = "Tümü"
@@ -1696,10 +1697,18 @@ class MainActivity : AppCompatActivity() {
         val sahneMi = st.sahneSaati && Sahneler.bul(this, g?.uri) != null
         val canli = runCatching { WallpaperManager.getInstance(this).wallpaperInfo?.packageName == packageName }.getOrDefault(false)
         val saatIstendi = sahneMi || st.saatStili != Store.SAAT_YOK
+        // Xiaomi düzeninde saat telefonun kendi saatidir: "saat için canlı duvar kâğıdı" uyarısı gereksiz (kullanıcı her uygulamada çıktığından şikâyet etti).
+        val xiaomiSaat = Degistirici.xiaomiCizim(this) && st.xiaomiDuzen
         runOnUiThread {
-            if (ok && saatIstendi && !canli && !Degistirici.kilitResimli(this)) AlertDialog.Builder(this).setTitle("Saat için canlı duvar kâğıdı gerekli")
+            if (ok && !canli && st.parallaxAcik && !parallaxSoruldu) {
+                // Parallax açık ama canlı duvar kâğıdı kurulu değil (başka uygulama ya da sabit resim almış): uyarı yerine doğrudan kurulum ekranı açılır, uygulama açıkken bir kez.
+                parallaxSoruldu = true
+                Toast.makeText(this, "Resim uygulandı. Parallax için açılan ekranda \"Ana ekran ve kilit ekranı\"nı seçin", Toast.LENGTH_LONG).show()
+                runCatching { startActivity(Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).putExtra(WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT, ComponentName(this, ParallaxDuvar::class.java))) }
+            } else if (ok && saatIstendi && !canli && !xiaomiSaat && !Degistirici.kilitResimli(this) && !parallaxSoruldu) { parallaxSoruldu = true
+                AlertDialog.Builder(this).setTitle("Saat için canlı duvar kâğıdı gerekli")
                 .setMessage("Resim uygulandı, ancak sabit resim dakikada bir yenilenemediği için üzerine saat ve ibre çizilmez.\n\nKilit ekranında ve ana ekranda çalışan saat (dijital, analog, sahne ibreleri) için canlı duvar kâğıdını kurun.")
-                .setPositiveButton("Canlı saati kur") { _, _ -> parallaxKur() }.setNegativeButton("Sonra", null).show()
+                .setPositiveButton("Canlı saati kur") { _, _ -> parallaxKur() }.setNegativeButton("Sonra", null).show() }
             else Toast.makeText(this, if (ok) "Duvar kâğıdı uygulandı" else "Uygulanamadı", Toast.LENGTH_SHORT).show()
         }
     }
