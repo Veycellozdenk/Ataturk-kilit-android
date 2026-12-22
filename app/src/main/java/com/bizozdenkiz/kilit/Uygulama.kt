@@ -451,10 +451,17 @@ object Cizici {
         synchronized(xGeo) { xGeo[anahtar]?.let { return it } }
         val b = yukle(ctx, uri, w, h) ?: return null
         val f = hazirYuz(ctx, uri) ?: yuz(b, uri) ?: TAHMINI_YUZ
-        val olcek = max(w / b.width.toFloat(), h / b.height.toFloat())
+        var olcek = max(w / b.width.toFloat(), h / b.height.toFloat())
+        // Baş telefonun saatinin altında (.31h) başlamalı. Fotoğrafta başın üstünde yeterli boşluk yoksa fotoğraf alta yaslanıp
+        // küçültülür (genişliği ekranı doldurmaya devam eder); üstte kalan şerit fotoğrafın üst kenar renkleriyle doldurulur.
+        val hedef = h * .31f
+        if (h - (1f - f.top) * b.height * olcek < hedef - h * .02f) {
+            val k = (h - hedef) / ((1f - f.top) * b.height)
+            olcek = maxOf(k, w / b.width.toFloat())
+        }
         val dw = b.width * olcek; val dh = b.height * olcek
-        val ox = (w * .5f - f.centerX() * dw).coerceIn(w - dw, 0f)
-        val oy = (h * .30f - f.top * dh).coerceIn(h - dh, 0f)
+        val ox = (w * .5f - f.centerX() * dw).coerceIn(minOf(w - dw, 0f), 0f)
+        val oy = if (dh < h - .5f) h - dh else (hedef - f.top * dh).coerceIn(minOf(h - dh, 0f), 0f)
         val bas = RectF(ox + f.left * dw, oy + f.top * dh, ox + f.right * dw, oy + f.bottom * dh)
         val pay = h * .012f
         fun carpar(r: RectF) = RectF.intersects(RectF(r.left - pay, r.top - pay, r.right + pay, r.bottom + pay), bas)
@@ -519,7 +526,9 @@ object Cizici {
     private fun fotoTam(ctx: Context, c: Canvas, w: Int, h: Int, uri: String, st: Store, stil: Int, ust: Boolean) {
         val b = yukle(ctx, uri, w, h) ?: run { c.drawColor(0xFF1A1410.toInt()); return }
         if (stil == Store.SAAT_YOK && st.telSaat == 0) xiaomiGeo(ctx, w, h, uri)?.let { x ->
-            c.drawBitmap(b, null, RectF(x[0], x[1], x[0] + x[2], x[1] + x[3]), Paint(Paint.FILTER_BITMAP_FLAG))
+            val fp = Paint(Paint.FILTER_BITMAP_FLAG)
+            c.drawBitmap(b, null, RectF(x[0], x[1], x[0] + x[2], x[1] + x[3]), fp)
+            if (x[1] > .5f) ustDoldur(c, b, w, h, x[0], x[1], x[2])
             c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), Paint().apply { shader = LinearGradient(0f, 0f, 0f, h.toFloat(),
                 intArrayOf(0x55000000, 0x00000000, 0x00000000, 0x99000000.toInt(), 0xD9000000.toInt()), floatArrayOf(0f, .2f, .55f, .75f, 1f), Shader.TileMode.CLAMP) })
             return }
@@ -556,6 +565,22 @@ object Cizici {
         c.drawBitmap(b, null, RectF(ox, oy, ox + dw, oy + dh), fp)
         c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), Paint().apply { shader = LinearGradient(0f, 0f, 0f, h.toFloat(),
             intArrayOf(0x66000000, 0x00000000, 0x00000000, 0xA6000000.toInt(), 0xE6000000.toInt()), floatArrayOf(0f, .2f, .5f, .7f, 1f), Shader.TileMode.CLAMP) })
+    }
+
+    /** Fotoğraf aşağı kaydırılınca üstte kalan boşluk: fotoğrafın üst şeridinin yatay renk geçişi; fotoğrafa yumuşakça kaynaşır (dikiş görünmez). */
+    private fun ustDoldur(c: Canvas, b: Bitmap, w: Int, h: Int, ox: Float, oy: Float, dw: Float) {
+        val sh = maxOf(2, (b.height * .04f).toInt())
+        val serit = Bitmap.createBitmap(b, 0, 0, b.width, sh)
+        val renk = Bitmap.createScaledBitmap(serit, 6, 1, true).also { if (it !== serit) serit.recycle() }
+        val gecis = oy + h * .09f
+        val fp = Paint(Paint.FILTER_BITMAP_FLAG)
+        val kat = c.saveLayer(0f, 0f, w.toFloat(), gecis, null)
+        c.drawBitmap(renk, null, RectF(ox, 0f, ox + dw, gecis), fp)
+        c.drawRect(0f, 0f, w.toFloat(), gecis, Paint().apply {
+            shader = LinearGradient(0f, oy, 0f, gecis, 0xFF000000.toInt(), 0x00000000, Shader.TileMode.CLAMP)
+            xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) })
+        c.restoreToCount(kat)
+        renk.recycle()
     }
 
     /** Tam ekran fotoğrafta saat/takvim ve söz: kartlar sözün hemen üstünde, saat "Üst" seçilirse saat üstte. */
@@ -1253,24 +1278,43 @@ object Derinlik {
     }
 }
 
-/** Parallax hareketi: yerçekimi sensöründen eğim; taban yavaşça (≈6 sn) yeni duruşa uyar, böylece telefon nasıl tutulursa tutulsun hareket devam eder. */
+/** Telefon eğimi → kayma miktarı (-1..1). Sensör gürültüsü süzülür, sınırda sert durma yerine yumuşak doygunluk (tanh) kullanılır,
+ *  görüntü her karede zamana bağlı yumuşatmayla hedefe yaklaşır: sensör olay hızından ve kare atlamalarından bağımsız, sıçramasız hareket. */
 class Egim {
-    private var bx = Float.NaN; private var by = 0f
+    private var gx = Float.NaN; private var gy = 0f
+    private var bx = 0f; private var by = 0f
+    private var hx = 0f; private var hy = 0f
+    private var sonBesle = 0L; private var sonAdim = 0L
     var x = 0f; private set
     var y = 0f; private set
     fun besle(ex: Float, ey: Float) {
-        if (bx.isNaN()) { bx = ex; by = ey }
-        bx += (ex - bx) * .004f; by += (ey - by) * .004f
-        // Yumuşak sınır (tanh) ve daha ağır süzgeç: el titremesi ve hızlı eğmede ani sıçrama olmaz.
-        x += (yumusat((ex - bx) / 3f) - x) * .07f; y += (yumusat((ey - by) / 3f) - y) * .07f
+        val t = System.nanoTime()
+        if (gx.isNaN()) { gx = ex; gy = ey; bx = ex; by = ey; sonBesle = t; return }
+        val dt = ((t - sonBesle) / 1e9f).coerceIn(0f, .25f); sonBesle = t
+        // Ham sensör alçak geçiren süzgeçten geçer (titreme gider), referans duruş birkaç saniyede yavaşça yeni tutuşa uyar.
+        val a = 1f - kotlin.math.exp(-dt / .07f); gx += (ex - gx) * a; gy += (ey - gy) * a
+        val b = 1f - kotlin.math.exp(-dt / 8f); bx += (gx - bx) * b; by += (gy - by) * b
+        hx = kotlin.math.tanh((gx - bx) / 1.4f); hy = kotlin.math.tanh((gy - by) / 1.4f)
     }
-    private fun yumusat(v: Float) = kotlin.math.tanh(v.toDouble()).toFloat()
-    fun sifirla() { x = 0f; y = 0f; bx = Float.NaN }
-    /** Ekran yeniden açılınca telefonun o anki duruşu yeni orta nokta olur; resim oraya yavaşça kayar (sıçramaz). */
-    fun yenidenBasla() { bx = Float.NaN }
+    /** Bir görüntü karesi ilerletir; hareket sürüyorsa true. */
+    fun adim(): Boolean {
+        val t = System.nanoTime()
+        val dt = if (sonAdim == 0L) .016f else ((t - sonAdim) / 1e9f).coerceIn(0f, .1f); sonAdim = t
+        val k = 1f - kotlin.math.exp(-dt / .15f)
+        x += (hx - x) * k; y += (hy - y) * k
+        return abs(hx - x) > .0008f || abs(hy - y) > .0008f
+    }
+    /** Görünmezken bekleyen zaman farkı atlanır (geri dönüşte sıçrama olmaz). */
+    fun durakla() { sonAdim = 0L }
+    fun sifirla() { x = 0f; y = 0f; hx = 0f; hy = 0f; gx = Float.NaN; sonAdim = 0L }
+}
+/** Eğim sensörü: telefonda yerçekimi sensörü (el titremesinden arınmış), yoksa ivmeölçer. Emülatör testi ivmeölçeri zorlayabilir. */
+fun egimSensoru(ctx: Context, sm: SensorManager?): Sensor? {
+    val ivme = ctx.getSharedPreferences("kilit", Context.MODE_PRIVATE).getBoolean("ivmeSensoru", false)
+    return (if (ivme) null else sm?.getDefaultSensor(Sensor.TYPE_GRAVITY)) ?: sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
 }
 /** Arka plan büyütmesi (kayma payı): Az / Orta / Çok. Ön katman (kişi) arka planın bu oranı kadar kayar. */
-fun parallaxPay(st: Store) = if (st.parallaxAcik) 1f + .05f * st.parallaxGuc.coerceIn(1, 3) else 1f
+fun parallaxPay(st: Store) = if (st.parallaxAcik) floatArrayOf(1.08f, 1.12f, 1.16f)[st.parallaxGuc.coerceIn(1, 3) - 1] else 1f
 const val ON_KAYMA = .4f
 
 class ParallaxDuvar : WallpaperService() {
@@ -1283,7 +1327,14 @@ class ParallaxDuvar : WallpaperService() {
         @Volatile private var arkaB: Bitmap? = null; private var ustB: Bitmap? = null; private var onK: Derinlik.On? = null
         private val egim = Egim()
         @Volatile private var hareket = true
-        private var w = 0; private var hg = 0; private var sonCizim = 0L
+        private var w = 0; private var hg = 0
+        /** Kareye bağlı çizim (Choreographer): ekran tazeleme hızında, yalnızca hareket sürerken çalışır. */
+        private var gorunur = false; private var kareBekliyor = false
+        private val kare = object : android.view.Choreographer.FrameCallback {
+            override fun doFrame(n: Long) { kareBekliyor = false; val devam = egim.adim(); ciz(); if (devam && gorunur) kareIste() }
+        }
+        private fun kareIste() { if (!kareBekliyor) { kareBekliyor = true; android.view.Choreographer.getInstance().postFrameCallback(kare) } }
+        private fun kareDurdur() { android.view.Choreographer.getInstance().removeFrameCallback(kare); kareBekliyor = false; egim.durakla() }
         private val gecikmeli = Runnable { hazirla() }
         private fun yakinda() { h.removeCallbacks(gecikmeli); h.postDelayed(gecikmeli, 300) }
         /** Ayar değişince (saat stili, görsel, yerleşim) hemen yeniden çizilir. */
@@ -1334,17 +1385,17 @@ class ParallaxDuvar : WallpaperService() {
         }
         override fun onSurfaceRedrawNeeded(holder: SurfaceHolder) { super.onSurfaceRedrawNeeded(holder); if (arkaB == null) hazirla() else ciz() }
         override fun onVisibilityChanged(visible: Boolean) {
+            gorunur = visible
             if (visible) {
                 sm = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
                 hareket = Store(this@ParallaxDuvar).parallaxAcik
-                val s = if (hareket) sm?.getDefaultSensor(Sensor.TYPE_GRAVITY) ?: sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) else null
-                egim.yenidenBasla()
+                val s = if (hareket) egimSensoru(this@ParallaxDuvar, sm) else null
                 if (s != null) sm?.registerListener(this, s, SensorManager.SENSOR_DELAY_GAME)
                 h.removeCallbacks(dakika); h.post(dakika)
-            } else { sm?.unregisterListener(this); h.removeCallbacks(dakika) }
+            } else { sm?.unregisterListener(this); h.removeCallbacks(dakika); kareDurdur() }
         }
         override fun onDestroy() {
-            sm?.unregisterListener(this); h.removeCallbacks(dakika); h.removeCallbacks(gecikmeli); h.removeCallbacks(kilitDakika); h.removeCallbacks(kilitYenile); is_.shutdown()
+            kareDurdur(); sm?.unregisterListener(this); h.removeCallbacks(dakika); h.removeCallbacks(gecikmeli); h.removeCallbacks(kilitDakika); h.removeCallbacks(kilitYenile); is_.shutdown()
             getSharedPreferences("kilit", Context.MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(ayarDinle)
             runCatching { unregisterReceiver(alici) }
             super.onDestroy()
@@ -1353,8 +1404,7 @@ class ParallaxDuvar : WallpaperService() {
         override fun onSensorChanged(e: SensorEvent) {
             if (!hareket) { sm?.unregisterListener(this); return }
             egim.besle(e.values[0], e.values[1])
-            val simdi = System.currentTimeMillis()
-            if (simdi - sonCizim > 15) { sonCizim = simdi; ciz() }
+            if (gorunur) kareIste()
         }
         private fun hazirla() {
             if (w == 0 || hg == 0) return
@@ -1458,7 +1508,7 @@ class MainActivity : AppCompatActivity() {
         override fun onAccuracyChanged(s: Sensor?, a: Int) {}
         override fun onSensorChanged(e: SensorEvent) {
             val iv = onizleme ?: return; val u = onizlemeUst ?: return
-            egim.besle(e.values[0], e.values[1])
+            egim.besle(e.values[0], e.values[1]); egim.adim()
             val mx = iv.width * (iv.scaleX - 1f) / 2f; val my = iv.height * (iv.scaleY - 1f) / 2f
             iv.translationX = egim.x * mx; iv.translationY = -egim.y * my
             onizlemeOn?.let { o -> o.translationX = iv.translationX * ON_KAYMA; o.translationY = iv.translationY * ON_KAYMA }
@@ -1468,7 +1518,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         sm = getSystemService(SENSOR_SERVICE) as? SensorManager
-        if (st.parallaxAcik) (sm?.getDefaultSensor(Sensor.TYPE_GRAVITY) ?: sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER))?.let { sm?.registerListener(dinleyici, it, SensorManager.SENSOR_DELAY_GAME) }
+        if (st.parallaxAcik) egimSensoru(this, sm)?.let { sm?.registerListener(dinleyici, it, SensorManager.SENSOR_DELAY_GAME) }
         // Saat isteniyor ama canlı duvar kâğıdımız kurulu değilse kilit ekranında saat görünmez: her açılışta bir kez hatırlat.
         val canli = runCatching { WallpaperManager.getInstance(this).wallpaperInfo?.packageName == packageName }.getOrDefault(false)
         if (!canliSoruldu && !canli && !Degistirici.kilitResimli(this) && !(Degistirici.xiaomiCizim(this) && st.xiaomiDuzen) && st.saatStili != Store.SAAT_YOK && !intent.hasExtra("tamEkranTema") && !intent.hasExtra("secGorsel") && !intent.hasExtra("sayfa") && !intent.hasExtra("uiTema") && !intent.hasExtra("kilitSaati")) {
@@ -1529,6 +1579,8 @@ class MainActivity : AppCompatActivity() {
         if (intent.getBooleanExtra("statikDuvar", false)) runCatching { val bb = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF203040.toInt()) }; WallpaperManager.getInstance(this).setBitmap(bb, null, true, WallpaperManager.FLAG_SYSTEM) }
         if (intent.hasExtra("kilitResmi")) getSharedPreferences("kilit", MODE_PRIVATE).edit().putBoolean("kilitResmi", intent.getBooleanExtra("kilitResmi", false)).commit()
         if (intent.hasExtra("telSaat")) st.telSaat = intent.getIntExtra("telSaat", 0)
+        if (intent.hasExtra("ivmeSensoru")) getSharedPreferences("kilit", MODE_PRIVATE).edit().putBoolean("ivmeSensoru", intent.getBooleanExtra("ivmeSensoru", false)).commit() // test: emülatörde eğim ivmeölçerden
+        if (intent.hasExtra("pGuc")) getSharedPreferences("kilit", MODE_PRIVATE).edit().putInt("pGuc", intent.getIntExtra("pGuc", 2)).commit() // test: hareket miktarı
         if (intent.hasExtra("kilitParallax")) getSharedPreferences("kilit", MODE_PRIVATE).edit().putBoolean("kilitParallax", intent.getBooleanExtra("kilitParallax", false)).commit()
         if (intent.getBooleanExtra("eskiDegisim", false)) st.sonDegisim = 1L // test: son değişim çok eski (servis yeniden başlamış gibi)
         if (intent.hasExtra("saatBoyut")) st.saatBoyut = intent.getIntExtra("saatBoyut", 2)
