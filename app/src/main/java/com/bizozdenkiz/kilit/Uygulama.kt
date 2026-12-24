@@ -539,7 +539,7 @@ object Cizici {
         return sonuc
     }
 
-    /** Tam ekran Atatürk fotoğrafı: yüz, telefon saati ile kartlar arasındaki boş banda gelir; sığmazsa fotoğraf küçülür, kenarlar fotoğrafın yumuşak bulanık hâliyle dolar. */
+    /** Tam ekran Atatürk fotoğrafı: yüz, telefon saati ile kartlar arasındaki boş banda gelir; üstte ve altta kalan boşluk fotoğrafın kenar renkleriyle dolar. */
     private fun fotoTam(ctx: Context, c: Canvas, w: Int, h: Int, uri: String, st: Store, stil: Int, ust: Boolean) {
         val b = yukle(ctx, uri, w, h) ?: run { c.drawColor(0xFF1A1410.toInt()); return }
         if (stil == Store.SAAT_YOK && st.telSaat == 0) xiaomiGeo(ctx, w, h, uri)?.let { x ->
@@ -554,34 +554,17 @@ object Cizici {
         val p = plan(ctx, w, h, uri, st, stil, ust)
         val hedefY = (p[2] + p[3]) / 2f
         val f = hazirYuz(ctx, uri) ?: yuz(b, uri) ?: TAHMINI_YUZ // yüz bulunamazsa portre fotoğrafında başın olağan yeri
+        // Yüz banda sığmıyorsa fotoğraf küçülür, ama ekran genişliğinin altına inmez (yanlarda boşluk kalmaz); yine sığmazsa çene kartların üstünde kalır.
         var olcek = max(w / b.width.toFloat(), h / b.height.toFloat())
-        val ox: Float; val oy: Float
-        if (f != null) {
-            val yh = f.height() * b.height * olcek
-            val sig = (p[3] - p[2]) * .96f
-            if (yh > sig) olcek *= sig / yh
-            val dw = b.width * olcek; val dh = b.height * olcek
-            ox = if (dw >= w) (w * .5f - f.centerX() * dw).coerceIn(w - dw, 0f) else (w - dw) / 2f
-            oy = hedefY - f.centerY() * dh
-        } else {
-            val dw = b.width * olcek; val dh = b.height * olcek
-            ox = (w - dw) / 2f
-            oy = (hedefY - .25f * dh).coerceIn(h - dh, 0f)
-        }
+        val sig = (p[3] - p[2]) * .96f
+        olcek = max(minOf(olcek, sig / (f.height() * b.height)), w / b.width.toFloat())
         val dw = b.width * olcek; val dh = b.height * olcek
-        val fp = Paint(Paint.FILTER_BITMAP_FLAG)
-        if (ox > .5f || oy > .5f || ox + dw < w - .5f || oy + dh < h - .5f) {
-            // Boş kalan kenarlar: aynı fotoğrafın iki aşamada büyütülmüş, yumuşak bulanık ve koyulaştırılmış hâli
-            var k1 = b; while (k1.width > 48 && k1.height > 48) { val n = Bitmap.createScaledBitmap(k1, k1.width / 2, k1.height / 2, true); if (k1 !== b) k1.recycle(); k1 = n }
-            val k2 = Bitmap.createBitmap(maxOf(2, w / 10), maxOf(2, h / 10), Bitmap.Config.ARGB_8888)
-            val ko = max(k2.width / k1.width.toFloat(), k2.height / k1.height.toFloat())
-            Canvas(k2).drawBitmap(k1, null, RectF((k2.width - k1.width * ko) / 2f, (k2.height - k1.height * ko) / 2f, (k2.width + k1.width * ko) / 2f, (k2.height + k1.height * ko) / 2f), fp)
-            c.drawBitmap(k2, null, RectF(0f, 0f, w.toFloat(), h.toFloat()), fp)
-            c.drawColor(0x99000000.toInt())
-            if (k1 !== b) k1.recycle(); k2.recycle()
-            c.drawRect(RectF(ox, oy, ox + dw, oy + dh), Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x88000000.toInt(); maskFilter = BlurMaskFilter(birim(w, h) * .04f, BlurMaskFilter.Blur.OUTER) })
-        }
-        c.drawBitmap(b, null, RectF(ox, oy, ox + dw, oy + dh), fp)
+        val ox = (w * .5f - f.centerX() * dw).coerceIn(minOf(w - dw, 0f), 0f)
+        val oy = if (f.height() * dh > sig) p[3] - f.bottom * dh else hedefY - f.centerY() * dh
+        c.drawBitmap(b, null, RectF(ox, oy, ox + dw, oy + dh), Paint(Paint.FILTER_BITMAP_FLAG))
+        // Üstte ya da altta kalan boşluk fotoğrafın kendi kenar renkleriyle, belirgin çizgi bırakmadan dolar.
+        if (oy > .5f) ustDoldur(c, b, w, ox, oy, dw, (f.top * dh * .9f).coerceIn(h * .015f, h * .09f), f.top * .6f)
+        if (oy + dh < h - .5f) altDoldur(c, b, w, h, ox, oy + dh, dw)
         c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), Paint().apply { shader = LinearGradient(0f, 0f, 0f, h.toFloat(),
             intArrayOf(0x66000000, 0x00000000, 0x00000000, 0xA6000000.toInt(), 0xE6000000.toInt()), floatArrayOf(0f, .2f, .5f, .7f, 1f), Shader.TileMode.CLAMP) })
     }
@@ -1130,7 +1113,9 @@ object Degistirici {
         // Otomatik değişim kapalı olsa da kilit resmindeki tarih gece yarısı yenilenir.
         if (!st.aktif && !kilitResimli(ctx)) { am.cancel(pi); return }
         val an = minOf(sonrakiDilim(GUN), if (st.aktif) sonrakiDegisim(st) else Long.MAX_VALUE)
-        runCatching { am.setAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, an + 5_000L, pi) }
+        // Tam zamanlı alarm: esnek alarmı telefon 10 dakika ve daha fazla geciktirebiliyor, kilitte dünün tarihi kalıyordu. Ayrıca kapatılan servisi arka plandan yeniden başlatabilir.
+        val tam = Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()
+        runCatching { if (tam) am.setExactAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, an + 1_000L, pi) else am.setAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, an + 1_000L, pi) }
     }
 }
 
