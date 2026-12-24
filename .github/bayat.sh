@@ -17,7 +17,7 @@ adb shell settings put global auto_time 0; adb shell settings put global auto_ti
 adb shell locksettings set-disabled false; adb shell settings put system screen_off_timeout 1800000
 adb install -r AtaturkKilit.apk; adb shell pm grant $P android.permission.POST_NOTIFICATIONS
 saat 122408312026.00
-$A --ez kilitResmi true --ez xiaomiDuzen true --ei sayfa 0 --ei secGorsel 0; sleep 10; $A --ez uygula true; sleep 10
+$A --ez kilitResmi true --ez xiaomiDuzen true --ez saatServisi true --ei sayfa 0 --ei secGorsel 0; sleep 10; $A --ez uygula true; sleep 10
 
 yaz "== 1. Saat ileri alinir (08:31 -> 14:14), ekran acilir"
 kapat; ac b01_kilit_0831; kapat; saat 122414142026.00; sleep 2; ac b02_kilit_1414
@@ -41,6 +41,7 @@ Y=$(yazim); K=$(kimlik); sleep 45; yaz "bosta 45 sn: yazim $Y -> $(yazim), kilit
 kapat; saat 123014142026.00; sleep 2; ac b09_kilit_canli_duvar; coz; adb shell input keyevent 3; sleep 4; cek b10_ana_ekran_canli
 yaz "== 8. Ekran koruyucu"
 adb shell settings put secure screensaver_enabled 1; adb shell settings put secure screensaver_components $P/.SaatDream; adb shell cmd dreams start-dreaming || adb shell am start -n com.android.systemui/.Somnambulator; sleep 9; cek b11_ekran_koruyucu
+for gg in 0 6 8 13 24; do adb shell cmd dreams stop-dreaming; sleep 1; coz; $A --ei secGorsel $gg --ei sayfa 0; sleep 4; adb shell cmd dreams start-dreaming; sleep 7; cek b11_ekran_koruyucu_$gg; done
 adb shell dumpsys dreams | grep -m2 -iE "SaatDream|mCurrentDream" | tee -a $R; adb shell cmd dreams stop-dreaming; sleep 2; coz
 yaz "== 9. Widgetlar baskasinin duvar kagidinda da"
 $A --ez widgetTest true; sleep 9; cek b12_widgetlar
@@ -49,9 +50,9 @@ yaz "== 10. Sayfalar ve pencereler"
 dok() { bash .github/dokun.sh "$1" | head -1 | sed "s/^/  $1: /" | tee -a $R; sleep 3; }
 sayfa() { $A --ei sayfa $1; sleep 6; }
 bul() { for n in 1 2 3 4 5 6 7; do adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; adb shell cat /sdcard/u.xml | grep -q "text=\"$1" && return; adb shell input swipe 540 1700 540 900 400; sleep 1; done; }
-sayfa 0; cek c01_ana; dok "Şimdi uygula"; sleep 4; cek c02_simdi_uygula
+sayfa 0; cek c01_ana; adb shell input tap 794 1461; sleep 2; cek c02_simdi_uygula
 coz; sayfa 2; cek c03_sozler; adb shell input swipe 540 1900 540 700 500; sleep 2; cek c04_sozler_alt
-sayfa 2; bul "Değişim sıklığı"; dok "Değişim sıklığı"; cek c05_siklik; dok "Günlük"; sayfa 0; cek c06_ana_gunluk
+sayfa 2; bul "Değişim sıklığı"; dok "Değişim sıklığı"; cek c05_siklik; dok "Günlük"; sayfa 0; adb shell input swipe 540 1700 540 700 400; sleep 2; cek c06_ana_gunluk
 for r in "Sıklık" "Nereye uygulansın" "Saat stili" "Saat/takvim boyutu" "Kilit ekranı durumu" "Telefon saatinin yeri (kilit ekranı)" "Hareket miktarı"; do
   i=$((i+1)); sayfa 3; bul "$r"; q=$(echo "$r" | sed 's/[()]/./g'); dok "$q"; cek c1${i}_pencere; adb shell input keyevent 4; sleep 1; done
 sayfa 3; bul "Sıklık"; dok "Sıklık"; dok "Saat başı"
