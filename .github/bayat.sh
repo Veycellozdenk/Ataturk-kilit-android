@@ -59,6 +59,7 @@ sayfa 3; bul "Sıklık"; dok "Sıklık"; dok "Saat başı"
 sayfa 3; bul "Kilit ekranına resim bas"; dok "Kilit ekranına resim bas.*"; cek c20_resim_bas
 for tm in 0 1 2 3 4; do $A --ei uiTema $tm --ei sayfa 0; sleep 5; cek c3${tm}_tema; done
 $A --ei uiTema 0 --ei sayfa 0; sleep 5
+bash .github/ekle.sh
 yaz "== 11. Rastgele dokunma (3000 olay)"
 adb shell monkey -p $P --pct-syskeys 0 --pct-appswitch 5 --throttle 60 -s 7 3000 2>&1 | grep -E "CRASH|NOT RESPONDING|Events injected|aborted|Exception" | tee -a $R
 yaz "FATAL sayisi: $(adb logcat -d -b crash | grep -c 'FATAL EXCEPTION')"; adb logcat -d -b crash | tail -60 >> $R
