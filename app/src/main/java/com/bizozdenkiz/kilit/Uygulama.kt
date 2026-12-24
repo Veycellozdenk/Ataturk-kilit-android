@@ -1041,7 +1041,8 @@ object Degistirici {
         val b = kp(ctx).getInt("bizimLock", YOK); val simdi = kimlik(ctx, WallpaperManager.FLAG_LOCK)
         if (simdi == YOK) return false
         if (simdi < 0 || b == YOK) return anaBirakildi(ctx)
-        if (simdi == b) return false
+        // İki ekranda aynı resmimiz varken ana ekranı başka uygulama alırsa Android eski resmi ana ekran kimliğiyle kilide taşır: o da bizimdir.
+        if (simdi == b || simdi == kp(ctx).getInt("bizimSys", YOK)) return false
         if (yeniYazdik(ctx)) { sahiplen(ctx, false, true); return false }
         return true
     }
@@ -1580,7 +1581,7 @@ class MainActivity : AppCompatActivity() {
         if (::sayfaKutu.isInitialized) {
             // Uygulama arka plandan dönünce önizleme, tarih ve "sıradaki değişim" güncel gösterilir; kilit resmi de tazelenir.
             if (dondu && sayfa == 0) yenile()
-            dondu = false
+            dondu = false; dakikaKur()
             arka.execute { if (st.uygulandi) runCatching { Degistirici.tazele(applicationContext) }; runCatching { Degistirici.alarmKur(applicationContext) } }
             SaatServisi.guncelle(this)
         }
@@ -1595,8 +1596,12 @@ class MainActivity : AppCompatActivity() {
     }
     private var canliSoruldu = false
     private var dondu = false
+    /** Ana sayfa açık kaldıkça önizlemedeki saat ve tarih her dakika başı yenilenir. */
+    private val dakikaH = Handler(Looper.getMainLooper())
+    private val dakikaBasi = object : Runnable { override fun run() { if (sayfa == 0) onizle(); dakikaKur() } }
+    private fun dakikaKur() { dakikaH.removeCallbacks(dakikaBasi); dakikaH.postDelayed(dakikaBasi, 60_300L - System.currentTimeMillis() % 60_000L) }
     private var parallaxSoruldu = false
-    override fun onPause() { dondu = true; sm?.unregisterListener(dinleyici); super.onPause() }
+    override fun onPause() { dondu = true; dakikaH.removeCallbacks(dakikaBasi); sm?.unregisterListener(dinleyici); super.onPause() }
     private var temaKutu: LinearLayout? = null
     private var sozKategori = "Tümü"
     private val arka = Executors.newSingleThreadExecutor()
