@@ -2067,7 +2067,7 @@ class MainActivity : AppCompatActivity() {
                 st.sozSec(st.gorseller(), l, false)
                 Toast.makeText(this, when { st.sIndex == 0 -> "Söz eklendi"
                     st.yalnizDogrulanmis -> "Söz eklendi. Görünmesi için \"Yalnızca doğrulanmış sözler\"i kapatın"
-                    else -> "Söz eklendi. Atatürk fotoğraflarında yalnız Atatürk sözleri çıkar; bu söz diğer görsellerde görünür" }, Toast.LENGTH_LONG).show()
+                    else -> "Söz eklendi. Atatürk fotoğraflarında değil, diğer görsellerde çıkar" }, Toast.LENGTH_LONG).show()
                 yenile() }.show()
     }
 
