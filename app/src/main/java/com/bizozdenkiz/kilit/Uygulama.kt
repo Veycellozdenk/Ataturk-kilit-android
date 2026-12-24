@@ -1631,7 +1631,7 @@ class MainActivity : AppCompatActivity() {
 
     private val gorselSec = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isEmpty()) return@registerForActivityResult
-        val l = st.gorseller()
+        val l = st.gorseller(); val onceki = st.gIndex
         uris.forEach { u ->
             runCatching { contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             l.add(Gorsel("u${System.nanoTime()}", u.lastPathSegment?.substringAfterLast('/')?.take(24) ?: "Görselim", u.toString(), -1))
@@ -1640,8 +1640,11 @@ class MainActivity : AppCompatActivity() {
         // Seçilen görseller hemen uygulama klasörüne kopyalanır (kilit ekranı ve duvar kâğıdı yarım görsel çizmesin).
         val kopyala = uris.map { it.toString() }
         arka.execute {
-            val eksik = kopyala.count { runCatching { Cizici.yerelKopya(this, it) }.getOrNull() == null }
-            runOnUiThread { yenile(); Toast.makeText(this, if (eksik == 0) "${kopyala.size} görsel eklendi" else "$eksik görsel okunamadı. Buluttaysa önce telefona indirip yeniden ekleyin", Toast.LENGTH_LONG).show() }
+            val eksik = kopyala.filter { runCatching { Cizici.yerelKopya(this, it) }.getOrNull() == null }
+            runOnUiThread {
+                // Okunamayan dosya listede boş kart olarak kalmaz, kilide boş zemin gelmez.
+                if (eksik.isNotEmpty()) { val x = st.gorseller(); x.removeAll { it.uri in eksik }; st.kaydetGorseller(x); st.gIndex = if (eksik.size < kopyala.size) x.size - 1 else onceki }
+                yenile(); Toast.makeText(this, if (eksik.isEmpty()) "${kopyala.size} görsel eklendi" else "${eksik.size} görsel okunamadı. Buluttaysa önce telefona indirip yeniden ekleyin", Toast.LENGTH_LONG).show() }
         }
     }
 
