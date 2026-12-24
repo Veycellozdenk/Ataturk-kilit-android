@@ -6,6 +6,7 @@ import android.content.Intent
 import android.graphics.*
 import android.graphics.Typeface
 import android.net.Uri
+import android.media.ExifInterface
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -155,7 +156,7 @@ class Store(private val ctx: Context) {
     var ataturkSozu: Boolean get() = p.getBoolean("ataturkSozu", true); set(v) = p.edit().putBoolean("ataturkSozu", v).apply()
     /** Xiaomi düzeni: saat telefonun kendi saati, takvim yaprağı onun sağında; kartlar telefon saatiyle çakışmaz. */
     var xiaomiDuzen: Boolean get() = p.getBoolean("xiaomiDuzen", Degistirici.xiaomi); set(v) = p.edit().putBoolean("xiaomiDuzen", v).apply()
-    fun ataturkMu(s: Soz) = s.kisi.contains("Atatürk") || s.kategori == "Atatürk"
+    fun ataturkMu(s: Soz) = s.kategori == "Atatürk" || s.kisi.lowercase(Locale("tr")).let { k -> listOf("atatürk", "ataturk", "mustafa kemal").any { it in k } }
     /** Görsele uygun sözü seçer: Atatürk fotoğrafında (ayar açıksa) yalnız Atatürk sözleri. Mevcut söz uygunsa ve ilerlet=false ise korunur. */
     fun sozSec(gl: List<Gorsel>, sl: List<Soz>, ilerlet: Boolean) {
         val yalnizAta = ataturkSozu && gl.getOrNull(gIndex)?.uri?.startsWith("asset:ataturk/") == true
@@ -668,10 +669,26 @@ object Cizici {
         return runCatching {
             val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             ac()?.use { BitmapFactory.decodeStream(it, null, o) }
+            // Telefon kamerası dik fotoğrafı yan kaydedip yönünü JPEG'in EXIF bilgisine yazar; BitmapFactory bunu uygulamaz.
+            val yon = if (yerel != null && o.outMimeType == "image/jpeg") runCatching { ac()?.use { ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1) } }.getOrNull() ?: 1 else 1
+            val yan = yon in 5..8
+            val gen = if (yan) o.outHeight else o.outWidth; val yuk = if (yan) o.outWidth else o.outHeight
             var ornek = 1
-            while (o.outWidth / (ornek * 2) >= w && o.outHeight / (ornek * 2) >= h) ornek *= 2
-            ac()?.use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = ornek }) }
+            while (gen / (ornek * 2) >= w && yuk / (ornek * 2) >= h) ornek *= 2
+            ac()?.use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = ornek }) }?.let { dogrult(it, yon) }
         }.getOrNull()?.also { onbellek.put(anahtar, it) }
+    }
+
+    /** EXIF yönüne göre (2-8) döndürür ve aynalar. */
+    private fun dogrult(b: Bitmap, yon: Int): Bitmap {
+        val m = Matrix()
+        when (yon) {
+            2 -> m.setScale(-1f, 1f); 3 -> m.setRotate(180f); 4 -> m.setScale(1f, -1f)
+            5 -> { m.setRotate(90f); m.postScale(-1f, 1f) }; 6 -> m.setRotate(90f)
+            7 -> { m.setRotate(-90f); m.postScale(-1f, 1f) }; 8 -> m.setRotate(-90f)
+            else -> return b
+        }
+        return Bitmap.createBitmap(b, 0, 0, b.width, b.height, m, true).also { if (it !== b) b.recycle() }
     }
 
     /** Görseli ekranı dolduracak şekilde çizer; sahnede saat ve takvim varsa ikisi de görünsün diye yatayda kaydırır. Dönüş: [genişlik, yükseklik, x, y]. */
@@ -1622,7 +1639,10 @@ class MainActivity : AppCompatActivity() {
         st.kaydetGorseller(l); st.gIndex = l.size - 1
         // Seçilen görseller hemen uygulama klasörüne kopyalanır (kilit ekranı ve duvar kâğıdı yarım görsel çizmesin).
         val kopyala = uris.map { it.toString() }
-        arka.execute { kopyala.forEach { runCatching { Cizici.yerelKopya(this, it) } }; runOnUiThread { yenile() } }
+        arka.execute {
+            val eksik = kopyala.count { runCatching { Cizici.yerelKopya(this, it) }.getOrNull() == null }
+            runOnUiThread { yenile(); Toast.makeText(this, if (eksik == 0) "${kopyala.size} görsel eklendi" else "$eksik görsel okunamadı. Buluttaysa önce telefona indirip yeniden ekleyin", Toast.LENGTH_LONG).show() }
+        }
     }
 
     override fun onCreate(b: Bundle?) {
@@ -2040,9 +2060,15 @@ class MainActivity : AppCompatActivity() {
         val y = EditText(this).apply { hint = "Kaynak ve yıl (isteğe bağlı)" }
         listOf(m, k, y).forEach { f.addView(it) }
         AlertDialog.Builder(this).setTitle("Söz ekle").setView(f).setNegativeButton("Vazgeç", null)
-            .setPositiveButton("Ekle") { _, _ -> if (m.text.isBlank()) return@setPositiveButton
+            .setPositiveButton("Ekle") { _, _ -> if (m.text.isBlank()) { Toast.makeText(this, "Söz metni boş olduğu için eklenmedi", Toast.LENGTH_SHORT).show(); return@setPositiveButton }
                 val l = st.sozler(); l.add(0, Soz("u${System.nanoTime()}", m.text.toString().trim(), k.text.toString().trim().ifEmpty { "Bilinmiyor" }, y.text.toString().trim(), "u"))
-                st.kaydetSozler(l); st.sIndex = 0; yenile() }.show()
+                st.kaydetSozler(l); st.sIndex = 0
+                // Süzgeçler yeni sözü şu anki görselde göstermiyorsa nedeni söylenir.
+                st.sozSec(st.gorseller(), l, false)
+                Toast.makeText(this, when { st.sIndex == 0 -> "Söz eklendi"
+                    st.yalnizDogrulanmis -> "Söz eklendi. Görünmesi için \"Yalnızca doğrulanmış sözler\"i kapatın"
+                    else -> "Söz eklendi. Atatürk fotoğraflarında yalnız Atatürk sözleri çıkar; bu söz diğer görsellerde görünür" }, Toast.LENGTH_LONG).show()
+                yenile() }.show()
     }
 
     // ---------- Ayarlar ----------
