@@ -30,9 +30,9 @@ coz; $A --ez saatServisi false --ei sayfa 0; sleep 6; adb shell input keyevent 3
 adb shell "kill -9 \$(pidof $P)"; sleep 70; yaz "alarm oncesi yazim=$Y sonrasi=$(yazim)"; ac b05_kilit_yalniz_alarm
 coz; $A --ez saatServisi true --ei sayfa 0; sleep 6
 yaz "== 5. Ana ekrani baska resim aldi: kilit yine bizim, guncel kalmali"
-$A --ez statikDuvar true --ei sayfa 0; sleep 14; adb shell input keyevent 3; kapat; saat 122808152026.00; sleep 2; ac b06_kilit_ana_ekran_baskasinin
+$A --ez statikDuvar true --ei sayfa 0; sleep 14; adb shell input keyevent 3; kapat; saat 122808152026.00; sleep 2; ac b06_kilit_ana_ekran_baskasinin; kapat; saat 122823592026.20; sleep 60; ac b06b_kilit_baskasinin_ertesi_gun
 yaz "== 6. Ibreli sahne: 09:10 -> 16:45"
-coz; $A --ei secGorsel 30 --ei sayfa 0; sleep 5; $A --ez uygula true; sleep 9; kapat; saat 122909102026.00; sleep 2; ac b07_sahne_0910; kapat; saat 122916452026.00; sleep 2; ac b08_sahne_1645
+coz; saat 122909002026.00; sleep 4; $A --ei secGorsel 30 --ei sayfa 0; sleep 5; $A --ez uygula true; sleep 9; kapat; saat 122909102026.00; sleep 2; ac b07_sahne_0910; kapat; saat 122909452026.00; sleep 2; ac b08_sahne_0945
 yaz "== 7. Canli duvar kagidi + kilit resmi: bosta yeniden yazma dongusu olmamali"
 coz; adb shell am start -a android.service.wallpaper.CHANGE_LIVE_WALLPAPER --ecn android.service.wallpaper.extra.LIVE_WALLPAPER_COMPONENT $P/.ParallaxDuvar; sleep 8
 adb shell input tap 540 2248; sleep 4; adb shell input tap 540 1353; sleep 8; $A --ei secGorsel 2 --ei sayfa 0; sleep 6; adb shell input keyevent 3; sleep 15
@@ -50,7 +50,7 @@ yaz "== 10. Sayfalar ve pencereler"
 dok() { bash .github/dokun.sh "$1" | head -1 | sed "s/^/  $1: /" | tee -a $R; sleep 3; }
 sayfa() { $A --ei sayfa $1; sleep 6; }
 bul() { for n in 1 2 3 4 5 6 7; do adb shell uiautomator dump /sdcard/u.xml >/dev/null 2>&1; adb shell cat /sdcard/u.xml | grep -q "text=\"$1" && return; adb shell input swipe 540 1700 540 900 400; sleep 1; done; }
-sayfa 0; cek c01_ana; adb shell input tap 794 1461; sleep 2; cek c02_simdi_uygula
+sayfa 0; cek c01_ana; sleep 62; cek c01b_ana_dakika_sonra; Y=$(yazim); adb shell input tap 794 1461; sleep 5; yaz "Simdi uygula: yazim $Y -> $(yazim)"; cek c02_simdi_uygula
 coz; sayfa 2; cek c03_sozler; adb shell input swipe 540 1900 540 700 500; sleep 2; cek c04_sozler_alt
 sayfa 2; bul "Değişim sıklığı"; dok "Değişim sıklığı"; cek c05_siklik; dok "Günlük"; sayfa 0; adb shell input swipe 540 1700 540 700 400; sleep 2; cek c06_ana_gunluk
 for r in "Sıklık" "Nereye uygulansın" "Saat stili" "Saat/takvim boyutu" "Kilit ekranı durumu" "Telefon saatinin yeri (kilit ekranı)" "Hareket miktarı"; do
