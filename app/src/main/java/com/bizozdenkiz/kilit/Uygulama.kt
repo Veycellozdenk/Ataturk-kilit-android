@@ -1070,7 +1070,7 @@ object Degistirici {
         return true
     }
     /** Bu ayarlar yalnız kayıt içindir: değişmeleri duvar kâğıdını yeniden çizdirmez (yoksa her yazma bir yenisini tetikler). */
-    val KAYIT_ANAHTARLARI = setOf("bizimSys", "bizimLock", "sonYazim", "yaziyor", "kilitYazim", "kilitKontrol", "sonDegisim", "birakildi", "uygulandi", "ui", "parallaxBilgi")
+    val KAYIT_ANAHTARLARI = setOf("bizimSys", "bizimLock", "sonYazim", "yaziyor", "kilitYazim", "kilitKontrol", "sonDegisim", "birakildi", "uygulandi", "ui", "parallaxBilgi", "kilitOrtu", "kilitOrtuDevir", "xiaomiIzinGosterildi")
 
     /** HyperOS/MIUI kilit ekranı başka uygulamaların canlı duvar kâğıdını göstermez (varsayılan resme döner); orada kilide dakikada bir yenilenen resim basılır. */
     val xiaomi: Boolean get() = Build.MANUFACTURER.equals("Xiaomi", true) || Build.BRAND.lowercase() in setOf("xiaomi", "redmi", "poco")
@@ -1165,6 +1165,7 @@ class SaatServisi : Service() {
         val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
         val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
         val kilitli = km?.isKeyguardLocked == true; val acik = pm?.isInteractive == true
+        if (a == Intent.ACTION_SCREEN_OFF) KilitParallax.goster(ctx)
         // Son değişim zamanı kalıcı (ayarlarda): telefon servisi kapatıp yeniden başlatsa da saat başı değişim kaçmaz.
         // Dakika başı yalnız kilit ekranı açıkken tazelenir; ekran açılınca/kapanınca, gün ya da saat değişince her zaman.
         val kilit = a != Intent.ACTION_TIME_TICK || (kilitli && acik)
@@ -1193,7 +1194,7 @@ class SaatServisi : Service() {
     override fun onDestroy() { runCatching { unregisterReceiver(alici) }; is_.shutdown(); super.onDestroy() }
     companion object {
         private const val KANAL = "saat"
-        fun gerekli(ctx: Context): Boolean { val st = Store(ctx); return st.saatServisi && (st.aktif || Degistirici.kilitResimli(ctx)) }
+        fun gerekli(ctx: Context): Boolean { val st = Store(ctx); return KilitParallax.etkin(ctx) || st.saatServisi && (st.aktif || Degistirici.kilitResimli(ctx)) }
         /** Ayarlara göre servisi başlatır ya da durdurur. Arka plandan başlatma yasaksa sessizce geçer. */
         fun guncelle(ctx: Context) {
             val i = Intent(ctx, SaatServisi::class.java)
@@ -1205,6 +1206,7 @@ class SaatServisi : Service() {
 /** Telefon açılınca otomatik değişim yeniden zamanlanır ve saat servisi başlar. */
 class Acilis : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
+        if (i.action == KilitParallax.ALINDI) { KilitParallax.devret(c); return }
         if (i.action == Degistirici.DEGIS || i.action == Intent.ACTION_TIME_CHANGED || i.action == Intent.ACTION_TIMEZONE_CHANGED) {
             val pr = goAsync()
             Thread {
@@ -1598,7 +1600,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
     override fun onResume() {
-        super.onResume()
+        super.onResume(); KilitParallax.donus(this)
         sm = getSystemService(SENSOR_SERVICE) as? SensorManager
         if (st.parallaxAcik) egimSensoru(this, sm)?.let { sm?.registerListener(dinleyici, it, SensorManager.SENSOR_DELAY_GAME) }
         if (::sayfaKutu.isInitialized) {
@@ -1657,6 +1659,8 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         st = Store(this)
+        if (Degistirici.xiaomi && Degistirici.kilitParallax(this)) getSharedPreferences("kilit", MODE_PRIVATE).edit().putBoolean("kilitParallax", false).putBoolean("kilitOrtu", true).commit()
+        if (intent.hasExtra("kilitOrtu")) KilitParallax.ayarla(this, intent.getBooleanExtra("kilitOrtu", false)) // test
         if (intent.hasExtra("uiTema")) st.uiTema = intent.getIntExtra("uiTema", 0)
         if (intent.hasExtra("sayfa")) sayfa = intent.getIntExtra("sayfa", 0)
         // Test/kısayol ekstraları (emülatör testleri bunları kullanır)
@@ -1769,6 +1773,7 @@ class MainActivity : AppCompatActivity() {
         sayfaKutu.addView(cerceve, LinearLayout.LayoutParams(ow, oh).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = px(14) })
         yatay(hap("Sonraki", false) { sonraki() }, hap("Şimdi uygula", true) { uygula() })
         yatay(hap("🧭 Yerleşim", false) { st.gorseller().getOrNull(st.gIndex)?.let { yerlesimDialog(it) } }, hap("✨ Parallax", false) { parallaxKur() })
+        parallaxKarti()
         bolum("Hızlı işlemler")
         val h = LinearLayout(this)
         listOf("🖼️" to "Görsel ekle", "✍️" to "Söz ekle", "🌙" to "Ekran koruyucu", "🔀" to "Karıştır").forEachIndexed { i, (ik, ad) ->
@@ -1844,6 +1849,7 @@ class MainActivity : AppCompatActivity() {
             .onFailure { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) }
     }
     private fun uygula() = arka.execute {
+        if (st.hedef != Store.HEDEF_ANA) KilitParallax.sahiplen(this)
         val ok = runCatching { Degistirici.uygula(this, false, elle = true) }.isSuccess
         val g = st.gorseller().getOrNull(st.gIndex)
         val sahneMi = st.sahneSaati && Sahneler.bul(this, g?.uri) != null
@@ -1852,10 +1858,10 @@ class MainActivity : AppCompatActivity() {
         // Xiaomi düzeninde saat telefonun kendi saatidir: "saat için canlı duvar kâğıdı" uyarısı gereksiz (kullanıcı her uygulamada çıktığından şikâyet etti).
         val xiaomiSaat = Degistirici.xiaomiCizim(this) && st.xiaomiDuzen
         runOnUiThread {
-            if (ok && !canli && st.parallaxAcik && !parallaxSoruldu) {
-                // Parallax açık ama canlı duvar kâğıdı kurulu değil (başka uygulama ya da sabit resim almış): uyarı yerine doğrudan kurulum ekranı açılır, uygulama açıkken bir kez.
+            if (ok && !canli && st.parallaxAcik && (st.hedef != Store.HEDEF_KILIT || !parallaxSoruldu)) {
+                // Parallax açık ama canlı duvar kâğıdı kurulu değil (başka uygulama ya da sabit resim almış): uyarı yerine doğrudan kurulum ekranı açılır. Yoksa ana ekranda sabit resim kalır, parallax durur.
                 parallaxSoruldu = true
-                Toast.makeText(this, "Resim uygulandı. Parallax için açılan ekranda \"Ana ekran ve kilit ekranı\"nı seçin", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "Resim uygulandı. Ana ekranda parallax için açılan ekranı onaylayın", Toast.LENGTH_LONG).show()
                 runCatching { startActivity(Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).putExtra(WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT, ComponentName(this, ParallaxDuvar::class.java))) }
             } else if (ok && saatIstendi && !canli && !xiaomiSaat && !Degistirici.kilitResimli(this) && !parallaxSoruldu) { parallaxSoruldu = true
                 AlertDialog.Builder(this).setTitle("Saat için canlı duvar kâğıdı gerekli")
@@ -2137,14 +2143,10 @@ class MainActivity : AppCompatActivity() {
         bolum("Parallax (hareketli derinlik)")
         val gp = kart()
         satir(gp, "✨", "Parallax duvar kâğıdını kur", deger("")) { parallaxKur() }
-        satir(gp, "🔓", "Kilit ekranında da parallax", anahtar(Degistirici.kilitParallax(this)) { v ->
-            getSharedPreferences("kilit", MODE_PRIVATE).edit().putBoolean("kilitParallax", v).apply()
-            SaatServisi.guncelle(this); kaydir.post { yenile() }
-            if (v) {
-                Toast.makeText(this, "Açılan ekranda \u201CAna ekran ve kilit ekranı\u201D seçin", Toast.LENGTH_LONG).show()
-                val i = Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).putExtra(WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT, ComponentName(this, ParallaxDuvar::class.java))
-                runCatching { startActivity(i) }.onFailure { runCatching { startActivity(Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER)) } }
-            } else uygula() })
+        satir(gp, "🔓", "Kilit ekranında da parallax", anahtar(KilitParallax.etkin(this)) { v ->
+            if (v) { if (!st.parallaxAcik) st.parallaxAcik = true; KilitParallax.kur(this) } else KilitParallax.ayarla(this, false)
+            kaydir.post { yenile() } })
+        if (KilitParallax.acik(this)) satir(gp, "🩺", "Kilit parallax durumu", deger(KilitParallax.durum(this))) { KilitParallax.kur(this); kaydir.post { yenile() } }
         satir(gp, "🌀", "Parallax hareketi (eğince kayma)", anahtar(st.parallaxAcik) { st.parallaxAcik = it; sm?.unregisterListener(dinleyici); onizleme?.apply { translationX = 0f; translationY = 0f }; onizlemeUst?.apply { translationX = 0f; translationY = 0f }; yeniden() })
         satir(gp, "🧍", "3B derinlik (kişi önde, arka plan ayrı kayar)", anahtar(st.derinlik) { st.derinlik = it; yeniden() })
         satir(gp, "📐", "Hareket miktarı", deger(listOf("Az", "Orta", "Çok")[st.parallaxGuc.coerceIn(1, 3) - 1]), true) {
@@ -2153,7 +2155,7 @@ class MainActivity : AppCompatActivity() {
         val canliMi = runCatching { WallpaperManager.getInstance(this).wallpaperInfo?.packageName == packageName }.getOrDefault(false)
         ekle(yazi((if (canliMi) "Durum: parallax duvar kâğıdı KURULU." else "Durum: parallax duvar kâğıdı kurulu DEĞİL. Hareket için yukarıdan kurun.") +
             " Hareket ana ekranda ve uygulamadaki önizlemede görünür. Eklediğiniz fotoğraflarda kişi otomatik ayrılır (internet gerekmez). " +
-            (if (Degistirici.xiaomi) "Kilit ekranında hareket için \u201CKilit ekranında da parallax\u201D anahtarını açıp kurulumda \u201CAna ekran ve kilit ekranı\u201Dnı seçin; otomatik başlatma izni de açık olmalı. Kapalıyken kilit ekranına dakikada bir yenilenen sabit resim basılır." else ""), 12f, t.soluk).apply { setPadding(px(4), 0, px(4), 0) }, 8)
+"Kilit ekranında hareket için \u201CKilit ekranında da parallax\u201D anahtarını açın: ekran açılınca hareketli kilit görünür, yukarı kaydırınca telefonun kendi kilidi açılır.", 12f, t.soluk).apply { setPadding(px(4), 0, px(4), 0) }, 8)
         bolum("Diğer")
         val g3 = kart()
         satir(g3, "🌙", "Ekran koruyucu (şarjdayken)", deger("")) { runCatching { startActivity(Intent(Settings.ACTION_DREAM_SETTINGS)) } }
@@ -2385,6 +2387,14 @@ class MainActivity : AppCompatActivity() {
             .setNegativeButton("Vazgeç", null).show()
     }
 
+    /** Parallax'ın ana ekranda ve kilit ekranında kurulu olup olmadığı; dokununca eksik olan kurulur. */
+    private fun parallaxKarti() {
+        val canli = runCatching { WallpaperManager.getInstance(this).wallpaperInfo?.packageName == packageName }.getOrDefault(false)
+        val k = kart()
+        satir(k, "🏠", "Ana ekranda parallax", deger(if (canli) "Açık" else "Kur")) { if (canli) Toast.makeText(this, "Ana ekranda parallax açık", Toast.LENGTH_SHORT).show() else parallaxKur() }
+        satir(k, "🔒", "Kilit ekranında parallax", deger(KilitParallax.durum(this)), true) { if (!st.parallaxAcik) st.parallaxAcik = true; KilitParallax.kur(this); kaydir.post { yenile() } }
+        ekle(k, 12)
+    }
     private fun parallaxKur() {
         val canli = runCatching { WallpaperManager.getInstance(this).wallpaperInfo?.packageName == packageName }.getOrDefault(false)
         if (canli) { Toast.makeText(this, "Parallax zaten açık", Toast.LENGTH_SHORT).show(); return }
