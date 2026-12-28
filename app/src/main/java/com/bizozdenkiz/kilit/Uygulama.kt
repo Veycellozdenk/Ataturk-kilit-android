@@ -268,6 +268,12 @@ object Sahneler {
     fun bul(ctx: Context, uri: String?): Yer? = if (uri == null || !uri.startsWith("asset:sahneler/")) null else liste(ctx)[uri.removePrefix("asset:sahneler/")]
 }
 
+/** APK içindeki dosyayı açar. Hazır görseller derlemede WebP'ye çevrilir; adları (kayıtlı ayarlarda da) .jpg kalır, burada .webp karşılığı açılır. */
+fun varlikAc(ctx: Context, ad: String): java.io.InputStream {
+    if (ad.endsWith(".jpg")) try { return ctx.assets.open(ad.removeSuffix(".jpg") + ".webp") } catch (_: java.io.FileNotFoundException) {}
+    return ctx.assets.open(ad)
+}
+
 @Volatile private var yeniOnbellek: List<Gorsel>? = null
 /** APK ile gelen yeni görseller: önce Atatürk fotoğrafları, sonra canlı saatli sahneler. */
 fun yeniGorseller(ctx: Context): List<Gorsel> = yeniOnbellek ?: (Ataturk.liste(ctx).map { a -> Gorsel("a${a.dosya}", "Atatürk" + (if (a.yil.isNotBlank()) " · ${a.yil}" else ""), "asset:ataturk/${a.dosya}", -1) } +
@@ -665,7 +671,7 @@ object Cizici {
         // Galeriden eklenen görsel uygulama klasörüne tam kopyalanmışsa oradan okunur; kopya alınamadıysa (yarım geldi) çizilmez, sonra yeniden denenir.
         val yerel = yerelKopya(ctx, u)
         if (u.startsWith("content:") && yerel == null) return null
-        fun ac() = if (u.startsWith("asset:")) ctx.assets.open(u.removePrefix("asset:")) else if (yerel != null) yerel.inputStream() else ctx.contentResolver.openInputStream(Uri.parse(u))
+        fun ac() = if (u.startsWith("asset:")) varlikAc(ctx, u.removePrefix("asset:")) else if (yerel != null) yerel.inputStream() else ctx.contentResolver.openInputStream(Uri.parse(u))
         return runCatching {
             val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             ac()?.use { BitmapFactory.decodeStream(it, null, o) }
@@ -1656,7 +1662,7 @@ class MainActivity : AppCompatActivity() {
         // Test/kısayol ekstraları (emülatör testleri bunları kullanır)
         // Test: APK içindeki bir görseli uygulama klasörüne kopyalayıp "kullanıcının eklediği görsel" gibi ekler (galeriden seçmenin yerine).
         intent.getStringExtra("ekleTest")?.let { ad -> runCatching {
-            val f = java.io.File(filesDir, "test_" + ad.substringAfterLast('/')); assets.open(ad).use { i -> f.outputStream().use { o -> i.copyTo(o) } }
+            val f = java.io.File(filesDir, "test_" + ad.substringAfterLast('/')); varlikAc(this, ad).use { i -> f.outputStream().use { o -> i.copyTo(o) } }
             val l = st.gorseller(); val u = Uri.fromFile(f).toString(); if (l.none { it.uri == u }) l.add(Gorsel("u${System.nanoTime()}", "Benim fotoğrafım", u, -1)); st.kaydetGorseller(l); st.gIndex = l.indexOfFirst { it.uri == u } } }
         if (intent.hasExtra("secGorsel")) st.gIndex = intent.getIntExtra("secGorsel", 0)
         // Test: Görseller sayfası çoklu seçim modunda, verilen sıradaki görseller işaretli
