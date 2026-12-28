@@ -1,0 +1,44 @@
+#!/bin/bash
+# Hareketli kilit ekranı (KilitParallax) testi. Kullanım: kilit.sh <paket> <apk> [diğer paket] [diğer apk]
+P=$1; APK=$2; D=$3; DAPK=$4; S=com.bizozdenkiz.kilit
+R=kilit.txt; : > $R; not() { echo "$*" | tee -a $R; }
+gor() { adb exec-out screencap -p > $1.png; }
+ust() { adb shell dumpsys activity activities | grep -m1 -E "topResumedActivity|ResumedActivity" | tr -d '\r' | sed 's/.* u0 //'; }
+kilitli() { adb shell dumpsys window | grep -m1 -oE "(isKeyguardShowing|mDreamingLockscreen|mShowingLockscreen|KeyguardShowing)=[a-z]+" ; adb shell dumpsys trust | grep -m1 -oE "deviceLocked=[0-9]"; }
+kapat() { adb shell input keyevent KEYCODE_SLEEP; sleep ${1:-5}; }
+ac() { adb shell input keyevent KEYCODE_WAKEUP; sleep ${1:-4}; }
+yukari() { adb shell input swipe 540 1900 540 700 250; sleep 3; }
+egik() { bash .github/egik.sh $1; }
+baslat() { adb shell am start -n $1/$S.MainActivity -f 0x10008000 --ez kilitResmi true --ez xiaomiDuzen true --ez ivmeSensoru true --ez saatServisi true "${@:2}" >/dev/null; sleep 12; }
+adb root; sleep 4; adb shell settings put global hide_error_dialogs 1; adb shell settings put secure immersive_mode_confirmations confirmed
+adb shell cmd alarm set-timezone Europe/Istanbul; adb shell settings put global auto_time 0
+adb shell locksettings set-disabled false; adb shell settings put system screen_off_timeout 600000
+adb install -r $APK; adb shell pm grant $P android.permission.POST_NOTIFICATIONS
+# 1) İzin yokken: kurulum penceresi açılır, kilit normal kalır
+baslat $P --ei sayfa ${SAYFA:-0} --ez kilitOrtu true; adb shell input swipe 540 1700 540 1200 300; sleep 2; gor k01_kart
+bash .github/dokun.sh "Kilit ekranında parallax"; sleep 3; gor k02_izin_penceresi
+kapat; ac; not "izin yok, ekran acildi: $(ust) $(kilitli)"; gor k03_izinsiz_kilit; yukari
+# 2) İzin varken kilitte parallax
+adb shell appops set $P SYSTEM_ALERT_WINDOW allow
+for g in 1 2 3; do baslat $P --ez kilitOrtu true --ei pGuc $g --ei secGorsel 2; kapat 8; ac; not "guc $g: $(ust)"; egik k1${g}_guc; [ $g = 1 ] && gor k10_kilit; yukari; not "  yukari sonrasi: $(ust)"; done
+gor k14_acildi
+# 3) Aşağı kaydırınca telefonun kendi kilidi
+kapat; ac; adb shell input swipe 540 900 540 1900 250; sleep 3; not "asagi: $(ust) $(kilitli)"; gor k20_telefon_kilidi; yukari; not "  sonra: $(ust)"
+# 4) Şifreli telefon
+adb shell locksettings set-pin 1234; kapat; ac; not "pin, acildi: $(ust) $(kilitli)"; gor k30_pin_kilit
+yukari; not "  yukari: $(kilitli)"; gor k31_pin_ekrani
+adb shell input text 1234; adb shell input keyevent 66; sleep 4; not "  pin sonrasi: $(ust) $(kilitli)"; gor k32_pin_acildi
+kapat; ac; yukari; adb shell input keyevent 4; sleep 3; not "sifreden vazgecince: $(ust) $(kilitli)"; gor k33_vazgec
+yukari; adb shell input text 1234; adb shell input keyevent 66; sleep 4; not "  tekrar acildi: $(ust) $(kilitli)"
+# 5) Art arda 5 kez aç/kapa, ertesi gün tarihi
+for i in 1 2 3 4 5; do kapat 2; ac 2; echo "hizli $i: $(ust)" >> $R; done
+kapat; T=$(date -d '+1 day 09:07' +%m%d%H%M%Y.00); adb shell date $T; sleep 5; adb shell am broadcast -a android.intent.action.TIME_SET >/dev/null; sleep 5; ac 6; not "ertesi gun: $(adb shell date | tr -d '\r') $(ust)"; gor k40_ertesi_gun
+yukari; adb shell input text 1234; adb shell input keyevent 66; sleep 4; adb shell locksettings clear --old 1234
+# 6) İki uygulama birlikte: en son açılan kilidi alır
+if [ -n "$DAPK" ] && adb install -r $DAPK; then adb shell pm grant $D android.permission.POST_NOTIFICATIONS; adb shell appops set $D SYSTEM_ALERT_WINDOW allow
+  baslat $D --ez kilitOrtu true; kapat 8; ac; not "son acilan $D: $(ust)"; gor k50_diger; yukari; not "  yukari: $(ust)"
+  baslat $P --ez kilitOrtu true; kapat 8; ac; not "son acilan $P: $(ust)"; gor k51_bizim; yukari; not "  yukari: $(ust)"; fi
+# 7) Kapatınca
+baslat $P --ez kilitOrtu false; kapat; ac; not "kapali: $(ust) $(kilitli)"; gor k60_kapali; yukari
+adb logcat -d > kilit_logcat.txt; not "FATAL: $(grep -c 'FATAL EXCEPTION' kilit_logcat.txt)"; grep -A6 "FATAL EXCEPTION" kilit_logcat.txt | grep -E "Process:" | sort | uniq -c | tee -a $R
+grep -E "ANR in (com.bizozdenkiz)" kilit_logcat.txt | tee -a $R; true
