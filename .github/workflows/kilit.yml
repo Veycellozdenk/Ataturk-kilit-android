@@ -1,3 +1,4 @@
+# Kilit ekranında parallax denemesi (kilit.sh): [kilit] ya da [apk] yazan yüklemede çalışır
 name: Kilit parallax testi
 on: [push, workflow_dispatch]
 permissions:
