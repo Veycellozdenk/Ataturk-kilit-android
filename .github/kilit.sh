@@ -32,7 +32,7 @@ kapat; ac; yukari; adb shell input keyevent 4; sleep 3; not "sifreden vazgecince
 yukari; adb shell input text 1234; adb shell input keyevent 66; sleep 4; not "  tekrar acildi: $(ust) $(kilitli)"
 # 5) Art arda 5 kez aç/kapa, ertesi gün tarihi
 for i in 1 2 3 4 5; do kapat 2; ac 2; echo "hizli $i: $(ust)" >> $R; done
-kapat; T=$(date -d '+1 day 09:07' +%m%d%H%M%Y.00); adb shell date $T; sleep 5; adb shell am broadcast -a android.intent.action.TIME_SET >/dev/null; sleep 5; ac 6; not "ertesi gun: $(adb shell date | tr -d '\r') $(ust)"; gor k40_ertesi_gun
+kapat; T=$(date -d '+2 day 09:07' +%m%d%H%M%Y.00); adb shell date $T; sleep 5; adb shell am broadcast -a android.intent.action.TIME_SET >/dev/null; sleep 5; ac 6; not "ertesi gun: $(adb shell date | tr -d '\r') $(ust)"; gor k40_ertesi_gun
 yukari; adb shell input text 1234; adb shell input keyevent 66; sleep 4; adb shell locksettings clear --old 1234
 # 6) İki uygulama birlikte: en son açılan kilidi alır
 if [ -n "$DAPK" ] && adb install -r $DAPK; then adb shell pm grant $D android.permission.POST_NOTIFICATIONS; adb shell appops set $D SYSTEM_ALERT_WINDOW allow
