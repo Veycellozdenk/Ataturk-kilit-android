@@ -1309,15 +1309,29 @@ object Derinlik {
         for (y in 0 until sh) for (x in 0 until sw) { val mx = (x * mw / sw).coerceIn(0, mw - 1); val my = (y * mh / sh).coerceIn(0, mh - 1); ham[y * sw + x] = buf.get(my * mw + mx) }
         val alan = ham.count { it > .5f } / ham.size.toFloat()
         if (alan < .02f || alan > .85f) { k.recycle(); return null }
-        // Kenar yumuşatma (ön katman) ve genişletilmiş delik (arka katman doldurma alanı)
-        val yumusak = bulanik(FloatArray(ham.size) { ((ham[it] - .35f) / .3f).coerceIn(0f, 1f) }, sw, sh, 1)
-        val genis = FloatArray(ham.size); val rr = 4
-        for (y in 0 until sh) for (x in 0 until sw) { var v = 0f
-            for (dy in -rr..rr) { val yy = y + dy; if (yy < 0 || yy >= sh) continue; for (dx in -rr..rr) { val xx = x + dx; if (xx < 0 || xx >= sw) continue; if (ham[yy * sw + xx] > v) v = ham[yy * sw + xx] } }
-            genis[y * sw + x] = if (v > .25f) 1f else 0f }
-        val delik = bulanik(genis, sw, sh, 2)
+        // Emin olunmayan yerler (şapka, saç) de kişiye katılır, iç boşluklar kapatılır.
+        val kisi = icDoldur(genislet(genislet(FloatArray(ham.size) { if (ham[it] > .25f) 1f else 0f }, sw, sh, 4), sw, sh, 4, true), sw, sh)
+        // Ön katman, arkada doldurulan yeri her zaman tam örter: telefon düz dururken resim aslıyla aynıdır, şapka/omuz silinmez.
+        val delik = bulanik(genislet(kisi, sw, sh, 3), sw, sh, 1)
+        val yumusak = bulanik(genislet(kisi, sw, sh, 7), sw, sh, 1)
         val px = IntArray(sw * sh); k.getPixels(px, 0, sw, 0, 0, sw, sh); k.recycle()
         return Maske(sw, sh, yumusak, delik, dolgu(px, delik, sw, sh))
+    }
+
+    /** r kadar genişletir ([dar] ise daraltır). */
+    private fun genislet(v: FloatArray, w: Int, h: Int, r: Int, dar: Boolean = false): FloatArray {
+        val a = FloatArray(v.size); val b = FloatArray(v.size)
+        for (y in 0 until h) for (x in 0 until w) { var m = v[y * w + x]; for (d in -r..r) { val xx = x + d; if (xx in 0 until w) { val q = v[y * w + xx]; if (if (dar) q < m else q > m) m = q } }; a[y * w + x] = m }
+        for (y in 0 until h) for (x in 0 until w) { var m = a[y * w + x]; for (d in -r..r) { val yy = y + d; if (yy in 0 until h) { val q = a[yy * w + x]; if (if (dar) q < m else q > m) m = q } }; b[y * w + x] = m }
+        return b
+    }
+    /** Kenara ulaşmayan boşlukları kapatır. */
+    private fun icDoldur(v: FloatArray, w: Int, h: Int): FloatArray {
+        val dis = BooleanArray(v.size); val yigin = IntArray(v.size); var n = 0
+        fun ekle(i: Int) { if (!dis[i] && v[i] < .5f) { dis[i] = true; yigin[n++] = i } }
+        for (x in 0 until w) { ekle(x); ekle((h - 1) * w + x) }; for (y in 0 until h) { ekle(y * w); ekle(y * w + w - 1) }
+        while (n > 0) { val i = yigin[--n]; val x = i % w; if (x > 0) ekle(i - 1); if (x < w - 1) ekle(i + 1); if (i >= w) ekle(i - w); if (i + w < v.size) ekle(i + w) }
+        return FloatArray(v.size) { if (dis[it]) 0f else 1f }
     }
 
     private fun bulanik(v: FloatArray, w: Int, h: Int, r: Int): FloatArray {
