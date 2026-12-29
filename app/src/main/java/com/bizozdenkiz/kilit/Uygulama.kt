@@ -1259,9 +1259,18 @@ class SaatDream : DreamService() {
  * Kişi bulunamazsa (manzara vb.) yalnızca arka plan kayar.
  */
 object Derinlik {
-    class On(val bmp: Bitmap, val x: Int, val y: Int)
-    private class Maske(val sw: Int, val sh: Int, val yumusak: FloatArray, val delik: FloatArray, val dolgu: IntArray)
-    private val onbellek = object : android.util.LruCache<String, Any>(4) {}
+    /** Derinlik ağı: 0 = arka plan, 1 = kişi. Resim kesilmez; ağ üzerinde yumuşakça bükülür, bu yüzden şapka/saç/omuz kopmaz. */
+    class On(private val d: FloatArray) {
+        private val v = FloatArray(d.size * 2)
+        /** [b]'yi (x,y,w,h) kutusuna çizer: arka plan (dx,dy) kadar, kişi bunun ON_KAYMA katı kadar kayar. */
+        fun ciz(c: Canvas, b: Bitmap, x: Float, y: Float, w: Float, h: Float, dx: Float, dy: Float, p: Paint) {
+            var i = 0
+            for (r in 0..AY) for (s in 0..AX) { val o = 1f - (1f - ON_KAYMA) * d[i]; v[i * 2] = x + w * s / AX + dx * o; v[i * 2 + 1] = y + h * r / AY + dy * o; i++ }
+            c.drawBitmapMesh(b, AX, AY, v, 0, null, 0, p)
+        }
+    }
+    private const val AX = 24; private const val AY = 48
+    private val onbellek = object : android.util.LruCache<String, Any>(16) {}
     private val bos = Any()
     private val ayirici by lazy { Segmentation.getClient(SelfieSegmenterOptions.Builder().setDetectorMode(SelfieSegmenterOptions.SINGLE_IMAGE_MODE).build()) }
 
@@ -1271,109 +1280,65 @@ object Derinlik {
         var hsh = 17L; p.forEach { hsh = hsh * 31 + ((it shr 4) and 0x0F0F0F) }; return "${b.width}x${b.height}:$hsh"
     }
 
-    /** Arka plan bitmap'ini (gerekirse) kişinin yeri doldurulmuş hâle getirir ve kişiyi ayrı ön katman olarak döndürür. */
-    fun ayir(a: Bitmap): Pair<Bitmap, On?> {
+    /** Fotoğraftaki kişinin derinlik ağı; kişi yoksa null (resim tek parça kayar). [a] değişmez. */
+    fun ayir(a: Bitmap): On? {
         val anahtar = iz(a)
-        val m = (onbellek.get(anahtar) ?: (runCatching { maske(a) }.getOrNull() ?: bos).also { onbellek.put(anahtar, it) }) as? Maske ?: return a to null
-        val w = a.width; val h = a.height
-        // Ön katman: kişinin kutusu (kenar yumuşak)
-        var x0 = m.sw; var y0 = m.sh; var x1 = -1; var y1 = -1
-        for (y in 0 until m.sh) for (x in 0 until m.sw) if (m.yumusak[y * m.sw + x] > .04f) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y }
-        if (x1 < 0) return a to null
-        val sx = w / m.sw.toFloat(); val sy = h / m.sh.toFloat()
-        val l = ((x0 - 1) * sx).toInt().coerceIn(0, w - 1); val t = ((y0 - 1) * sy).toInt().coerceIn(0, h - 1)
-        val r = ((x1 + 2) * sx).toInt().coerceIn(l + 1, w); val b = ((y1 + 2) * sy).toInt().coerceIn(t + 1, h)
-        val maskeB = Bitmap.createBitmap(m.sw, m.sh, Bitmap.Config.ARGB_8888)
-        maskeB.setPixels(IntArray(m.sw * m.sh) { (((m.yumusak[it] * 255f).toInt().coerceIn(0, 255)) shl 24) or 0xFFFFFF }, 0, m.sw, 0, 0, m.sw, m.sh)
-        val on = Bitmap.createBitmap(r - l, b - t, Bitmap.Config.ARGB_8888)
-        val oc = Canvas(on); val fp = Paint(Paint.FILTER_BITMAP_FLAG)
-        oc.drawBitmap(a, -l.toFloat(), -t.toFloat(), null)
-        oc.drawBitmap(maskeB, null, RectF(-l.toFloat(), -t.toFloat(), (w - l).toFloat(), (h - t).toFloat()), Paint(Paint.FILTER_BITMAP_FLAG).apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) })
-        maskeB.recycle()
-        // Arka katman: kişinin yeri (biraz genişletilmiş) çevresindeki renklerle doldurulur; kişi kayınca arkada iz kalmaz.
-        val arka = if (a.isMutable) a else a.copy(Bitmap.Config.ARGB_8888, true).also { a.recycle() }
-        val dolguB = Bitmap.createBitmap(m.sw, m.sh, Bitmap.Config.ARGB_8888)
-        dolguB.setPixels(IntArray(m.sw * m.sh) { (((m.delik[it] * 255f).toInt().coerceIn(0, 255)) shl 24) or (m.dolgu[it] and 0xFFFFFF) }, 0, m.sw, 0, 0, m.sw, m.sh)
-        Canvas(arka).drawBitmap(dolguB, null, RectF(0f, 0f, w.toFloat(), h.toFloat()), fp)
-        dolguB.recycle()
-        return arka to On(on, l, t)
+        val d = (onbellek.get(anahtar) ?: (runCatching { maske(a) }.getOrNull() ?: bos).also { onbellek.put(anahtar, it) }) as? FloatArray ?: return null
+        return On(d)
     }
 
-    private fun maske(a: Bitmap): Maske? {
+    private fun maske(a: Bitmap): FloatArray? {
         val sh = 512; val sw = maxOf(8, (sh * a.width / a.height.toFloat()).toInt())
         val k = Bitmap.createScaledBitmap(a, sw, sh, true)
         val sonuc = Tasks.await(ayirici.process(InputImage.fromBitmap(k, 0)), 15, TimeUnit.SECONDS)
+        if (k !== a) k.recycle()
         val mw = sonuc.width; val mh = sonuc.height
         val buf = sonuc.buffer.apply { rewind() }.asFloatBuffer()
-        val ham = FloatArray(sw * sh)
-        for (y in 0 until sh) for (x in 0 until sw) { val mx = (x * mw / sw).coerceIn(0, mw - 1); val my = (y * mh / sh).coerceIn(0, mh - 1); ham[y * sw + x] = buf.get(my * mw + mx) }
-        val alan = ham.count { it > .5f } / ham.size.toFloat()
-        if (alan < .02f || alan > .85f) { k.recycle(); return null }
-        // Emin olunmayan yerler (şapka, saç) de kişiye katılır, iç boşluklar kapatılır.
-        val kisi = icDoldur(genislet(genislet(FloatArray(ham.size) { if (ham[it] > .25f) 1f else 0f }, sw, sh, 4), sw, sh, 4, true), sw, sh)
-        // Ön katman, arkada doldurulan yeri her zaman tam örter: telefon düz dururken resim aslıyla aynıdır, şapka/omuz silinmez.
-        val delik = bulanik(genislet(kisi, sw, sh, 3), sw, sh, 1)
-        val yumusak = bulanik(genislet(kisi, sw, sh, 7), sw, sh, 1)
-        val px = IntArray(sw * sh); k.getPixels(px, 0, sw, 0, 0, sw, sh); k.recycle()
-        return Maske(sw, sh, yumusak, delik, dolgu(px, delik, sw, sh))
+        // Dörtte bir ölçekte kişi alanı (emin olunmayan şapka/saç dahil)
+        val w = (sw + 3) / 4; val h = sh / 4; val kisi = FloatArray(w * h); var alan = 0
+        for (y in 0 until sh) for (x in 0 until sw) {
+            val q = buf.get((y * mh / sh).coerceIn(0, mh - 1) * mw + (x * mw / sw).coerceIn(0, mw - 1))
+            if (q > .5f) alan++
+            if (q > .25f) kisi[(y / 4) * w + x / 4] = 1f
+        }
+        val oran = alan / (sw * sh).toFloat()
+        if (oran < .02f || oran > .85f) return null
+        // Bolca genişletilip yumuşatılır: kişi tek parça hareket eder, geçiş arka planda erir.
+        val g = bulanik(genislet(kisi, w, h, 9), w, h, 4)
+        return FloatArray((AX + 1) * (AY + 1)) {
+            val fx = (it % (AX + 1)) * (w - 1f) / AX; val fy = (it / (AX + 1)) * (h - 1f) / AY
+            val ix = fx.toInt(); val iy = fy.toInt(); val ix2 = minOf(ix + 1, w - 1); val iy2 = minOf(iy + 1, h - 1); val tx = fx - ix; val ty = fy - iy
+            (g[iy * w + ix] * (1 - tx) + g[iy * w + ix2] * tx) * (1 - ty) + (g[iy2 * w + ix] * (1 - tx) + g[iy2 * w + ix2] * tx) * ty
+        }
     }
 
-    /** r kadar genişletir ([dar] ise daraltır). */
-    private fun genislet(v: FloatArray, w: Int, h: Int, r: Int, dar: Boolean = false): FloatArray {
+    private fun genislet(v: FloatArray, w: Int, h: Int, r: Int): FloatArray {
         val a = FloatArray(v.size); val b = FloatArray(v.size)
-        for (y in 0 until h) for (x in 0 until w) { var m = v[y * w + x]; for (d in -r..r) { val xx = x + d; if (xx in 0 until w) { val q = v[y * w + xx]; if (if (dar) q < m else q > m) m = q } }; a[y * w + x] = m }
-        for (y in 0 until h) for (x in 0 until w) { var m = a[y * w + x]; for (d in -r..r) { val yy = y + d; if (yy in 0 until h) { val q = a[yy * w + x]; if (if (dar) q < m else q > m) m = q } }; b[y * w + x] = m }
+        for (y in 0 until h) for (x in 0 until w) { var m = 0f; for (xx in maxOf(0, x - r)..minOf(w - 1, x + r)) m = maxOf(m, v[y * w + xx]); a[y * w + x] = m }
+        for (y in 0 until h) for (x in 0 until w) { var m = 0f; for (yy in maxOf(0, y - r)..minOf(h - 1, y + r)) m = maxOf(m, a[yy * w + x]); b[y * w + x] = m }
         return b
     }
-    /** Kenara ulaşmayan boşlukları kapatır. */
-    private fun icDoldur(v: FloatArray, w: Int, h: Int): FloatArray {
-        val dis = BooleanArray(v.size); val yigin = IntArray(v.size); var n = 0
-        fun ekle(i: Int) { if (!dis[i] && v[i] < .5f) { dis[i] = true; yigin[n++] = i } }
-        for (x in 0 until w) { ekle(x); ekle((h - 1) * w + x) }; for (y in 0 until h) { ekle(y * w); ekle(y * w + w - 1) }
-        while (n > 0) { val i = yigin[--n]; val x = i % w; if (x > 0) ekle(i - 1); if (x < w - 1) ekle(i + 1); if (i >= w) ekle(i - w); if (i + w < v.size) ekle(i + w) }
-        return FloatArray(v.size) { if (dis[it]) 0f else 1f }
-    }
-
     private fun bulanik(v: FloatArray, w: Int, h: Int, r: Int): FloatArray {
         var a = v
         repeat(2) { val b = FloatArray(a.size)
-            for (y in 0 until h) for (x in 0 until w) { var s = 0f; var n = 0
-                for (dy in -r..r) { val yy = y + dy; if (yy < 0 || yy >= h) continue; for (dx in -r..r) { val xx = x + dx; if (xx < 0 || xx >= w) continue; s += a[yy * w + xx]; n++ } }
-                b[y * w + x] = s / n }
+            for (y in 0 until h) for (x in 0 until w) { var s = 0f
+                // Kenarda uçtaki değer sürdürülür (resmin altına inen gövde kenarda yavaşlamaz)
+                for (dy in -r..r) for (dx in -r..r) s += a[(y + dy).coerceIn(0, h - 1) * w + (x + dx).coerceIn(0, w - 1)]
+                b[y * w + x] = s / ((2 * r + 1) * (2 * r + 1)) }
             a = b }
         return a
     }
+}
 
-    /** Push-pull doldurma: bilinen pikseller (delik dışı) piramit boyunca ortalanıp deliğe yayılır; yumuşak ve dikişsiz. */
-    private fun dolgu(px: IntArray, delik: FloatArray, w0: Int, h0: Int): IntArray {
-        class Kat(val w: Int, val h: Int, val r: FloatArray, val g: FloatArray, val b: FloatArray, val a: FloatArray)
-        val n0 = w0 * h0
-        val k0 = Kat(w0, h0, FloatArray(n0), FloatArray(n0), FloatArray(n0), FloatArray(n0))
-        for (i in 0 until n0) { val wt = 1f - delik[i]; val p = px[i]; k0.a[i] = wt; k0.r[i] = ((p shr 16) and 255) * wt; k0.g[i] = ((p shr 8) and 255) * wt; k0.b[i] = (p and 255) * wt }
-        val katlar = arrayListOf(k0)
-        while (katlar.last().w > 2 || katlar.last().h > 2) {
-            val u = katlar.last(); val w = (u.w + 1) / 2; val h = (u.h + 1) / 2; val n = w * h
-            val k = Kat(w, h, FloatArray(n), FloatArray(n), FloatArray(n), FloatArray(n))
-            for (y in 0 until h) for (x in 0 until w) { var c = 0
-                for (dy in 0..1) for (dx in 0..1) { val xx = x * 2 + dx; val yy = y * 2 + dy; if (xx >= u.w || yy >= u.h) continue; val j = yy * u.w + xx
-                    k.r[y * w + x] += u.r[j]; k.g[y * w + x] += u.g[j]; k.b[y * w + x] += u.b[j]; k.a[y * w + x] += u.a[j]; c++ }
-                val i = y * w + x; k.r[i] /= c; k.g[i] /= c; k.b[i] /= c; k.a[i] /= c }
-            katlar.add(k)
-        }
-        // En kaba kat: normalize
-        katlar.last().let { k -> for (i in k.a.indices) { val a = k.a[i]; if (a > 1e-4f) { k.r[i] /= a; k.g[i] /= a; k.b[i] /= a } else { k.r[i] = 40f; k.g[i] = 40f; k.b[i] = 40f }; k.a[i] = 1f } }
-        for (li in katlar.size - 2 downTo 0) {
-            val f = katlar[li]; val c = katlar[li + 1]
-            for (y in 0 until f.h) for (x in 0 until f.w) {
-                // Kaba kattan çift doğrusal örnekleme
-                val cx = ((x + .5f) / 2f - .5f).coerceIn(0f, c.w - 1f); val cy = ((y + .5f) / 2f - .5f).coerceIn(0f, c.h - 1f)
-                val ix = cx.toInt(); val iy = cy.toInt(); val fx = cx - ix; val fy = cy - iy; val ix2 = minOf(ix + 1, c.w - 1); val iy2 = minOf(iy + 1, c.h - 1)
-                fun ort(v: FloatArray) = (v[iy * c.w + ix] * (1 - fx) + v[iy * c.w + ix2] * fx) * (1 - fy) + (v[iy2 * c.w + ix] * (1 - fx) + v[iy2 * c.w + ix2] * fx) * fy
-                val i = y * f.w + x; val kalan = 1f - f.a[i].coerceIn(0f, 1f)
-                f.r[i] += kalan * ort(c.r); f.g[i] += kalan * ort(c.g); f.b[i] += kalan * ort(c.b); f.a[i] = 1f
-            }
-        }
-        return IntArray(n0) { 0xFF shl 24 or (k0.r[it].toInt().coerceIn(0, 255) shl 16) or (k0.g[it].toInt().coerceIn(0, 255) shl 8) or k0.b[it].toInt().coerceIn(0, 255) }
+/** Önizleme resmi: derinlik ağı varsa kişi arka plandan az kayar. */
+class DerinIv(ctx: Context) : ImageView(ctx) {
+    var resim: Bitmap? = null; var on: Derinlik.On? = null
+    private val fp = Paint(Paint.FILTER_BITMAP_FLAG)
+    override fun onDraw(c: Canvas) {
+        val b = resim; val o = on
+        if (b == null || o == null) { super.onDraw(c); return }
+        val tx = translationX / scaleX; val ty = translationY / scaleY
+        o.ciz(c, b, -tx, -ty, width.toFloat(), height.toFloat(), tx, ty, fp)
     }
 }
 
@@ -1535,16 +1500,14 @@ class ParallaxDuvar : WallpaperService() {
                     val derin = hareket && st.derinlik
                     // Yalnız ekranda henüz resim yokken; dakikalık yenilemede kişi katmanı bir an kaybolup sıçramasın.
                     if (derin && arkaB == null) koy(a, u, null)
-                    // ayir bitmap'i yerinde değiştirdiği için ekrandaki resmin kopyası işlenir.
-                    val (a2, on) = if (derin) Derinlik.ayir(a.copy(Bitmap.Config.ARGB_8888, true)) else a to null
-                    koy(a2, u, on)
+                    koy(a, u, if (derin) Derinlik.ayir(a) else null)
                 }
             }
         }
         private fun koy(a2: Bitmap, u: Bitmap, on: Derinlik.On?) {
-            h.post { if (!hareket) egim.sifirla(); val eskiA = arkaB; val eskiU = ustB; val eskiO = onK
+            h.post { if (!hareket) egim.sifirla(); val eskiA = arkaB; val eskiU = ustB
                 arkaB = a2; ustB = u; onK = on; ciz()
-                if (eskiA !== a2) eskiA?.recycle(); if (eskiU !== u) eskiU?.recycle(); if (eskiO?.bmp !== on?.bmp) eskiO?.bmp?.recycle() }
+                if (eskiA !== a2) eskiA?.recycle(); if (eskiU !== u) eskiU?.recycle() }
         }
         private fun ciz() {
             val a = arkaB ?: return; val u = ustB ?: return
@@ -1555,8 +1518,7 @@ class ParallaxDuvar : WallpaperService() {
                 val mx = (a.width - w) / 2f; val my = (a.height - hg) / 2f
                 val dx = egim.x * mx; val dy = -egim.y * my
                 val fp = Paint(Paint.FILTER_BITMAP_FLAG)
-                c.drawBitmap(a, -mx + dx, -my + dy, fp)
-                onK?.let { o -> c.drawBitmap(o.bmp, -mx + o.x + dx * ON_KAYMA, -my + o.y + dy * ON_KAYMA, fp) }
+                onK?.ciz(c, a, -mx, -my, a.width.toFloat(), a.height.toFloat(), dx, dy, fp) ?: c.drawBitmap(a, -mx + dx, -my + dy, fp)
                 c.drawBitmap(u, -dx * .25f, -dy * .25f, fp)
             } finally { holder.unlockCanvasAndPost(c) }
         }
@@ -1598,7 +1560,6 @@ class MainActivity : AppCompatActivity() {
     private var sayfa = 0
     private var onizleme: ImageView? = null
     private var onizlemeUst: ImageView? = null
-    private var onizlemeOn: ImageView? = null
     private var sm: SensorManager? = null
     private val egim = Egim()
     /** Ana sayfadaki önizlemede parallax: telefon eğildikçe arka plan kayar, saat/söz katmanı ters yönde az kayar. */
@@ -1609,7 +1570,7 @@ class MainActivity : AppCompatActivity() {
             egim.besle(e.values[0], e.values[1]); egim.adim()
             val mx = iv.width * (iv.scaleX - 1f) / 2f; val my = iv.height * (iv.scaleY - 1f) / 2f
             iv.translationX = egim.x * mx; iv.translationY = -egim.y * my
-            onizlemeOn?.let { o -> o.translationX = iv.translationX * ON_KAYMA; o.translationY = iv.translationY * ON_KAYMA }
+            iv.invalidate()
             u.translationX = -iv.translationX * .25f; u.translationY = -iv.translationY * .25f
         }
     }
@@ -1746,7 +1707,7 @@ class MainActivity : AppCompatActivity() {
     private fun yenile() { val y = kaydir.scrollY; sayfaKutu.removeAllViews(); sayfaCiz(); kaydir.post { kaydir.scrollTo(0, y) } }
 
     private fun sayfaCiz() {
-        onizleme = null; onizlemeUst = null; onizlemeOn = null; temaKutu = null
+        onizleme = null; onizlemeUst = null; temaKutu = null
         when (sayfa) { 1 -> gorselSayfa(); 2 -> sozSayfa(); 3 -> ayarSayfa(); else -> anaSayfa() }
     }
 
@@ -1777,13 +1738,12 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { startActivity(Intent(this@MainActivity, MainActivity::class.java).putExtra("tamEkranTema", st.tema).putExtra("onizleme", true)) }
             setOnLongClickListener { st.gorseller().getOrNull(st.gIndex)?.let { duzenleyici(it) }; true } }
         val ic = FrameLayout(this); yuvarlat(ic, 24)
-        val arkaIv = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_XY }
+        val arkaIv = DerinIv(this).apply { scaleType = ImageView.ScaleType.FIT_XY }
         val ustIv = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_XY }
-        val onIv = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_XY }
-        ic.addView(arkaIv, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)); ic.addView(onIv, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)); ic.addView(ustIv, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        ic.addView(arkaIv, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)); ic.addView(ustIv, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         cerceve.addView(ic, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         if (t.parilti) parilt(cerceve)
-        onizleme = arkaIv; onizlemeUst = ustIv; onizlemeOn = onIv
+        onizleme = arkaIv; onizlemeUst = ustIv
         sayfaKutu.addView(cerceve, LinearLayout.LayoutParams(ow, oh).apply { gravity = Gravity.CENTER_HORIZONTAL; topMargin = px(14) })
         yatay(hap("Sonraki", false) { sonraki() }, hap("Şimdi uygula", true) { uygula() })
         yatay(hap("🧭 Yerleşim", false) { st.gorseller().getOrNull(st.gIndex)?.let { yerlesimDialog(it) } }, hap("✨ Parallax", false) { parallaxKur() })
@@ -1833,11 +1793,8 @@ class MainActivity : AppCompatActivity() {
                 a = Cizici.ciz(this, (bw * k).toInt(), (bh * k).toInt(), gg, ss, st, katman = 1)
                 u = Cizici.ciz(this, bw, bh, gg, ss, st, katman = 2)
             }
-            val (a2, on) = if (st.parallaxAcik && st.derinlik) Derinlik.ayir(a) else a to null
-            // Ön katman önizlemede arka planla aynı boyutta saydam bitmap'e konur (aynı ölçekle kayar).
-            val onTam = on?.let { o -> Bitmap.createBitmap(a2.width, a2.height, Bitmap.Config.ARGB_8888).also { Canvas(it).drawBitmap(o.bmp, o.x.toFloat(), o.y.toFloat(), null); o.bmp.recycle() } }
-            runOnUiThread { iv.setImageBitmap(a2); ust.setImageBitmap(u); iv.scaleX = k; iv.scaleY = k
-                onizlemeOn?.let { o -> o.setImageBitmap(onTam); o.scaleX = k; o.scaleY = k } }
+            val on = if (st.parallaxAcik && st.derinlik) Derinlik.ayir(a) else null
+            runOnUiThread { (iv as? DerinIv)?.let { it.resim = a; it.on = on }; iv.setImageBitmap(a); ust.setImageBitmap(u); iv.scaleX = k; iv.scaleY = k }
         }
     }
 

@@ -192,9 +192,9 @@ class KilitGorunum(private val ctx: Activity, private val yukari: () -> Unit, pr
             Cizici.ogeUst.set(Canvas(u))
             val tam = try { Cizici.xiaomiKilit(ctx, w, h, gl.getOrNull(st.gIndex), sl.getOrNull(st.sIndex), st, false) } finally { Cizici.ogeUst.set(null) }
             val a = if (k > 1f) Bitmap.createScaledBitmap(tam, (w * k).toInt(), (h * k).toInt(), true) else tam
-            val (a2, o) = if (st.parallaxAcik && st.derinlik) Derinlik.ayir(if (a.isMutable) a else a.copy(Bitmap.Config.ARGB_8888, true)) else a to null
+            val o = if (st.parallaxAcik && st.derinlik) Derinlik.ayir(a) else null
             val ts = st.telSaat
-            post { if (!kapali) { arka = a2; ust = u; on = o; telSaat = ts; invalidate() } }
+            post { if (!kapali) { arka = a; ust = u; on = o; telSaat = ts; invalidate() } }
         }.onFailure { Log.w("KilitParallax", "cizilemedi", it) } } }
     }
 
@@ -205,8 +205,7 @@ class KilitGorunum(private val ctx: Activity, private val yukari: () -> Unit, pr
         c.save(); c.translate(0f, kay * .35f); c.scale(f, f)
         val mx = (a.width - u.width) / 2f; val my = (a.height - u.height) / 2f
         val dx = egim.x * mx; val dy = -egim.y * my
-        c.drawBitmap(a, -mx + dx, -my + dy, fp)
-        on?.let { o -> c.drawBitmap(o.bmp, -mx + o.x + dx * ON_KAYMA, -my + o.y + dy * ON_KAYMA, fp) }
+        on?.ciz(c, a, -mx, -my, a.width.toFloat(), a.height.toFloat(), dx, dy, fp) ?: c.drawBitmap(a, -mx + dx, -my + dy, fp)
         c.drawBitmap(u, -dx * .25f, -dy * .25f, fp)
         saat(c, u.width.toFloat(), u.height.toFloat())
         c.restore()
