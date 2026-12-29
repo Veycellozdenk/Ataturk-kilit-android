@@ -9,7 +9,7 @@ kapat() { adb shell input keyevent KEYCODE_SLEEP; sleep ${1:-5}; }
 ac() { adb shell input keyevent KEYCODE_WAKEUP; sleep ${1:-4}; }
 yukari() { adb shell input swipe 540 1900 540 700 250; sleep 3; }
 egik() { bash .github/egik.sh $1; }
-baslat() { adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null; adb shell am start -n $1/$S.MainActivity -f 0x10008000 --ez kilitResmi true --ez xiaomiDuzen true --ez ivmeSensoru true --ez saatServisi true "${@:2}" >/dev/null; sleep 12; }
+baslat() { adb shell am force-stop com.google.android.apps.nexuslauncher; sleep 1; adb shell am start -n $1/$S.MainActivity -f 0x10008000 --ez kilitResmi true --ez xiaomiDuzen true --ez ivmeSensoru true --ez saatServisi true "${@:2}" >/dev/null; sleep 12; }
 adb root; sleep 4; adb shell settings put global hide_error_dialogs 1; adb shell settings put secure immersive_mode_confirmations confirmed
 adb shell cmd alarm set-timezone Europe/Istanbul; adb shell settings put global auto_time 0
 adb shell locksettings set-disabled false; adb shell settings put system screen_off_timeout 600000
