@@ -206,7 +206,7 @@ object KilitParallax {
 /** Kilidin üstünde açılan hareketli ekran. */
 class KilitEkrani : Activity() {
     private lateinit var v: KilitGorunum
-    private var aciliyor = false
+    private var istek = 0L
     /** Ekranımız şu an önde mi (ekran kapalıyken de önde kalabilir). */
     @Volatile var onde = false; private set
     private val km get() = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
@@ -228,7 +228,7 @@ class KilitEkrani : Activity() {
         val f = IntentFilter().apply { addAction(Intent.ACTION_USER_PRESENT); addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_TIME_TICK) }
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(alici, f, Context.RECEIVER_NOT_EXPORTED) else registerReceiver(alici, f)
     }
-    override fun onNewIntent(i: Intent?) { super.onNewIntent(i); aciliyor = false; v.sifirla(); v.hazirla() }
+    override fun onNewIntent(i: Intent?) { super.onNewIntent(i); istek = 0L; v.sifirla(); v.hazirla() }
     override fun onResume() { super.onResume()
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         // Ekran açık ve telefon kilitli değilse (kilit açıldı ya da hiç kilitlenmedi) bu ekrana gerek yok.
@@ -241,11 +241,12 @@ class KilitEkrani : Activity() {
     /** Telefonun kendi kilidi istenir; başarılı olunca ekran kapanır. */
     private fun ac() {
         if (!km.isKeyguardLocked) { finish(); return }
-        if (aciliyor) return
-        aciliyor = true
+        // Telefon vazgeçildiğini her zaman bildirmiyor: kısa süre sonra yeniden kaydırınca yine denenir.
+        val simdi = android.os.SystemClock.uptimeMillis(); if (simdi - istek < 700) return
+        istek = simdi
         km.requestDismissKeyguard(this, object : KeyguardManager.KeyguardDismissCallback() {
             override fun onDismissSucceeded() { finish() }
-            override fun onDismissCancelled() { aciliyor = false; v.sifirla() }
+            override fun onDismissCancelled() { istek = 0L; v.sifirla() }
             override fun onDismissError() { finish() }
         })
     }
@@ -262,7 +263,12 @@ class KilitGorunum(private val ctx: Activity, private val yukari: () -> Unit, pr
     private val fp = Paint(Paint.FILTER_BITMAP_FLAG)
     private val yp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
     private val tr = Locale("tr")
-    init { setBackgroundColor(Color.BLACK); contentDescription = "Hareketli kilit ekranı"; hazirla() }
+    private class Kare(val a: Bitmap, val u: Bitmap, val o: Derinlik.On?, val ts: Int)
+    private companion object { var son = java.lang.ref.SoftReference<Kare>(null) }
+    init { setBackgroundColor(Color.BLACK); contentDescription = "Hareketli kilit ekranı"
+        // Yenisi hazırlanana kadar son kare görünür (ekran hemen geri açılırsa siyah kalmaz).
+        son.get()?.let { arka = it.a; ust = it.u; on = it.o; telSaat = it.ts }
+        hazirla() }
 
     fun basla() {
         sm = ctx.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
@@ -285,9 +291,12 @@ class KilitGorunum(private val ctx: Activity, private val yukari: () -> Unit, pr
             Cizici.ogeUst.set(Canvas(u))
             val tam = try { Cizici.xiaomiKilit(ctx, w, h, gl.getOrNull(st.gIndex), sl.getOrNull(st.sIndex), st, false) } finally { Cizici.ogeUst.set(null) }
             val a = if (k > 1f) Bitmap.createScaledBitmap(tam, (w * k).toInt(), (h * k).toInt(), true) else tam
-            val o = if (st.parallaxAcik && st.derinlik) Derinlik.ayir(a) else null
             val ts = st.telSaat
-            post { if (!kapali) { arka = a; ust = u; on = o; telSaat = ts; invalidate() } }
+            fun koy(o: Derinlik.On?) { son = java.lang.ref.SoftReference(Kare(a, u, o, ts)); post { if (!kapali) { arka = a; ust = u; on = o; telSaat = ts; invalidate() } } }
+            // Kişi ayrımı ilk seferde uzun sürebilir: ekran siyah kalmasın diye resim önce onsuz gösterilir.
+            val derin = st.parallaxAcik && st.derinlik
+            if (!derin || arka == null) koy(null)
+            if (derin) koy(Derinlik.ayir(a))
         }.onFailure { Log.w("KilitParallax", "cizilemedi", it) } } }
     }
 
