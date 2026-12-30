@@ -10,6 +10,7 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- Kilit ekranında parallax: ekran kapanınca kilidin üstüne kendi hareketli ekranımız açılır -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <queries><package android:name="com.bizozdenkiz.dinikilit" /></queries>
     <uses-feature android:name="android.software.live_wallpaper" android:required="false" />
