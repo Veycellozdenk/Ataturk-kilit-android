@@ -22,6 +22,13 @@ kapat; ac; not "izin yok, ekran acildi: $(ust) $(kilitli)"; gor k03_izinsiz_kili
 adb shell appops set $P SYSTEM_ALERT_WINDOW allow
 for g in 1 2 3; do baslat $P --ez kilitOrtu true --ei pGuc $g --ei secGorsel 1; kapat 8; ac; not "guc $g: $(ust)"; egik k1${g}_guc; [ $g = 1 ] && gor k10_kilit; yukari; not "  yukari sonrasi: $(ust)"; done
 gor k14_acildi
+# 2b) Telefon ilk açılışı engellerse: 1 = tam ekran bildirimiyle açılmalı, 2 = kullanıcıya bildirim ve izin penceresi çıkmalı
+baslat $P --ez kilitOrtu true --ei kilitEngelTest 1; kapat 8; ac 6; not "engel 1 (yedek yol): $(ust)"; gor k15_yedek_yol; yukari
+baslat $P --ez kilitOrtu true --ei kilitEngelTest 2; kapat 8; ac 8; not "engel 2: $(ust) $(kilitli)"; gor k16_engel_kilit; yukari
+adb shell cmd statusbar expand-notifications; sleep 3; gor k17_engel_bildirim; adb shell cmd statusbar collapse; sleep 1
+adb shell am start -n $P/$S.MainActivity -a android.intent.action.MAIN -f 0x10008000 --ez kilitDurum true >/dev/null; sleep 6; gor k18_durum_penceresi
+adb shell appops set $P SYSTEM_ALERT_WINDOW ignore; adb shell am start -n $P/$S.MainActivity -a android.intent.action.MAIN -f 0x10008000 >/dev/null; sleep 6; gor k19_acilista_eksik_izin; adb shell appops set $P SYSTEM_ALERT_WINDOW allow
+baslat $P --ez kilitOrtu true --ei kilitEngelTest 0
 # 3) Aşağı kaydırınca telefonun kendi kilidi
 kapat; ac; adb shell input swipe 540 900 540 1900 250; sleep 3; not "asagi: $(ust) $(kilitli)"; gor k20_telefon_kilidi; yukari; not "  sonra: $(ust)"
 # 4) Şifreli telefon
