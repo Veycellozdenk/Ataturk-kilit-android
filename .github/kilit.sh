@@ -27,7 +27,7 @@ baslat $P --ez kilitOrtu true --ei kilitEngelTest 1; kapat 8; ac 6; not "engel 1
 baslat $P --ez kilitOrtu true --ei kilitEngelTest 2; kapat 8; ac 8; not "engel 2: $(ust) $(kilitli)"; gor k16_engel_kilit; yukari
 adb shell cmd statusbar expand-notifications; sleep 3; gor k17_engel_bildirim; adb shell cmd statusbar collapse; sleep 1
 adb shell am start -n $P/$S.MainActivity -a android.intent.action.MAIN -f 0x10008000 --ez kilitDurum true >/dev/null; sleep 6; gor k18_durum_penceresi
-adb shell appops set $P SYSTEM_ALERT_WINDOW ignore; adb shell am start -n $P/$S.MainActivity -a android.intent.action.MAIN -f 0x10008000 >/dev/null; sleep 6; gor k19_acilista_eksik_izin; adb shell appops set $P SYSTEM_ALERT_WINDOW allow
+adb shell appops set $P SYSTEM_ALERT_WINDOW ignore; adb shell am force-stop $P; adb shell am start -n $P/$S.MainActivity -a android.intent.action.MAIN -f 0x10008000 >/dev/null; sleep 6; gor k19_acilista_eksik_izin; adb shell appops set $P SYSTEM_ALERT_WINDOW allow
 baslat $P --ez kilitOrtu true --ei kilitEngelTest 0
 # 3) Aşağı kaydırınca telefonun kendi kilidi
 kapat; ac; adb shell input swipe 540 900 540 1900 250; sleep 3; not "asagi: $(ust) $(kilitli)"; gor k20_telefon_kilidi; yukari; not "  sonra: $(ust)"
