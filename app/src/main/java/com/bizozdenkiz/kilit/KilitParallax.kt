@@ -150,7 +150,7 @@ object KilitParallax {
     }
 
     // ---------- Kurulum ----------
-    private var bekleyen = 0; private var soruldu = false; private val atla = HashSet<Int>()
+    private var bekleyen = 0; private var soruldu = 0L; private val atla = HashSet<Int>()
     private fun isaret(v: Boolean?) = when (v) { true -> "✓"; false -> "✗"; else -> "•" }
     private fun pilSerbest(ctx: Context) = (ctx.getSystemService(Context.POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(ctx.packageName)
     /** Sıradaki eksik adım: 1 üstte gösterme, 2 Xiaomi izinleri, 3 otomatik başlatma, 4 pil; 0 hepsi tamam. */
@@ -167,7 +167,7 @@ object KilitParallax {
         1 -> pencere(a, "Kilitte parallax: üstte gösterme izni", "Bu izin olmadan kilit ekranında parallax çalışmaz.\n\nAçılan ekranda bu uygulamayı bulup \"Diğer uygulamaların üzerinde göster\" iznini açın, sonra geri dönün.", n) {
             a.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${a.packageName}"))) }
         2 -> pencere(a, "Kilitte parallax: Xiaomi izinleri", (if (engel(a) != null) "Son denemede telefon hareketli kilit ekranını açtırmadı.\n\n" else "") +
-            "Açılan ekranda şu iki iznin de \"İzin ver\" olması gerekir:\n\n${isaret(op(a, 10020))} Kilit ekranında göster\n${isaret(op(a, 10021))} Arka planda çalışırken yeni pencere aç\n\n(✓ açık, ✗ kapalı, • okunamadı)\nSonra geri dönün.", n) {
+            "Açılan ekranda şu iki iznin de \"İzin ver\" olması gerekir:\n\n${isaret(op(a, 10020))} Kilit ekranında görüntüle\n${isaret(op(a, 10021))} Arka planda çalışırken yeni pencereler açın\n\n(✓ açık, ✗ kapalı, • okunamadı)\nSonra geri dönün.", n) {
             p(a).edit().putBoolean("xiaomiIzinGosterildi", true).apply()
             a.startActivity(Intent("miui.intent.action.APP_PERM_EDITOR").setClassName("com.miui.securitycenter", "com.miui.permcenter.permissions.PermissionsEditorActivity").putExtra("extra_pkgname", a.packageName)) }
         3 -> pencere(a, "Kilitte parallax: otomatik başlatma", "Kapalıyken Xiaomi uygulamayı arka planda durdurur ve kilit ekranı sabit kalır.\n\nAçılan listede bu uygulamanın anahtarını açın, sonra geri dönün.", n) {
@@ -181,9 +181,9 @@ object KilitParallax {
     /** Uygulama açılınca: kilitte parallax açık ama çalışamıyorsa eksik adım, Xiaomi'de hiç kurulmadıysa bir kez öneri gösterilir. */
     fun sor(a: Activity) {
         val elle = a.intent.getBooleanExtra("kilitDurum", false)
-        if (elle) { a.intent.removeExtra("kilitDurum"); soruldu = true; kur(a); return }
-        if (soruldu || bekleyen != 0 || a.intent.action != Intent.ACTION_MAIN || devirde(a)) return
-        soruldu = true
+        if (elle) { a.intent.removeExtra("kilitDurum"); soruldu = System.currentTimeMillis(); kur(a); return }
+        if (System.currentTimeMillis() - soruldu < 6 * 3600_000L || bekleyen != 0 || a.intent.action != Intent.ACTION_MAIN || devirde(a)) return
+        soruldu = System.currentTimeMillis()
         val st = Store(a)
         if (acik(a)) { atla.clear(); if (eksik(a) in 1..2) adim(a) }
         else if (Degistirici.xiaomi && st.parallaxAcik && st.hedef != Store.HEDEF_ANA && !p(a).contains("kilitOrtu") && !p(a).getBoolean("kilitSoruldu", false)) {
