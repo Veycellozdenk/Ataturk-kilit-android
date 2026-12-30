@@ -4,6 +4,10 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.app.AppOpsManager
 import android.app.KeyguardManager
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -20,6 +24,8 @@ import android.hardware.SensorManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
@@ -49,19 +55,26 @@ object KilitParallax {
     fun ustteCizebilir(ctx: Context) = Settings.canDrawOverlays(ctx)
     /** Xiaomi'nin ek izinleri: 10020 kilit ekranında göster, 10021 arka planda pencere aç. Okunamıyorsa null. */
     fun xiaomiIzin(ctx: Context): Boolean? {
-        if (!Degistirici.xiaomi) return true
-        return runCatching {
-            val m = AppOpsManager::class.java.getMethod("checkOpNoThrow", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, String::class.java)
-            val ops = ctx.getSystemService(Context.APP_OPS_SERVICE)
-            listOf(10020, 10021).all { m.invoke(ops, it, Process.myUid(), ctx.packageName) as Int == AppOpsManager.MODE_ALLOWED }
-        }.getOrNull()
+        val a = op(ctx, 10020); val b = op(ctx, 10021)
+        return if (a == false || b == false) false else if (a == null || b == null) null else true
     }
+    /** Xiaomi'ye özel izin (10008 otomatik başlatma): verildi / verilmedi / okunamadı. */
+    private fun op(ctx: Context, no: Int): Boolean? = if (!Degistirici.xiaomi) true else runCatching {
+        val m = AppOpsManager::class.java.getMethod("checkOpNoThrow", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, String::class.java)
+        m.invoke(ctx.getSystemService(Context.APP_OPS_SERVICE), no, Process.myUid(), ctx.packageName) as Int == AppOpsManager.MODE_ALLOWED
+    }.getOrNull()
+    /** Son denemede telefon ekranı açtırmadıysa: "arka" (hiç açılmadı) ya da "kilit" (açıldı ama kilidin üstünde görünmedi). */
+    private fun engel(ctx: Context) = p(ctx).getString("kilitEngel", null)
     fun durum(ctx: Context): String = when {
         !acik(ctx) -> "Kapalı"
         devirde(ctx) -> "Diğer uygulamada"
         !ustteCizebilir(ctx) || xiaomiIzin(ctx) == false -> "İzin eksik"
-        else -> "Açık"
+        engel(ctx) != null -> "Telefon engelliyor"
+        p(ctx).getLong("kilitSonAcilis", 0L) == 0L -> "Denenmedi"
+        else -> "Çalışıyor"
     }
+    /** Bu kayıtların değişmesi resmi yeniden çizdirmez. */
+    val KAYIT = setOf("kilitEngel", "kilitSonAcilis", "kilitUyari", "kilitSoruldu", "kilitEngelTest", "xiaomiIzinGosterildi")
 
     fun ayarla(ctx: Context, v: Boolean) {
         p(ctx).edit().putBoolean("kilitOrtu", v).putBoolean("kilitOrtuDevir", false).commit()
@@ -74,49 +87,128 @@ object KilitParallax {
         ctx.sendBroadcast(Intent(ALINDI).setClassName(pk, "com.bizozdenkiz.kilit.Acilis").addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES)) } }
     fun devret(ctx: Context) { if (acik(ctx)) { p(ctx).edit().putBoolean("kilitOrtuDevir", true).commit(); SaatServisi.guncelle(ctx) } }
 
-    /** Ekran kapanınca çağrılır: ekran yeniden açıldığında hareketli kilit hazır olur. */
-    fun goster(ctx: Context) {
-        if (!etkin(ctx) || !ustteCizebilir(ctx)) return
+    // ---------- Gösterme ve denetim ----------
+    private val h = Handler(Looper.getMainLooper())
+    /** Yaşayan kilit ekranımız ve bu kilitlemede gerçekten göründü mü. */
+    @Volatile var ekran: KilitEkrani? = null
+    private var gorundu = false; private var denendi = false
+    private const val KANAL = "kilitparallax"; private const val AC_NO = 71; private const val UYARI_NO = 72
+
+    /** Saat servisinden gelen ekran olayları. */
+    fun olay(ctx: Context, a: String?) { when (a) {
+        Intent.ACTION_SCREEN_OFF -> { h.removeCallbacksAndMessages(null); gorundu = false; denendi = hazir(ctx); if (denendi && test(ctx) == 0) baslat(ctx) }
+        Intent.ACTION_SCREEN_ON -> if (denendi) { h.removeCallbacksAndMessages(null)
+            // Telefon ekran kapalıyken açtırmadıysa önce yeniden, olmazsa tam ekran bildirimiyle denenir; o da olmazsa nedeni kullanıcıya söylenir.
+            h.postDelayed({ if (bekliyor(ctx) && test(ctx) == 0) baslat(ctx) }, 350)
+            h.postDelayed({ if (bekliyor(ctx) && test(ctx) < 2) bildirimleAc(ctx) }, 900)
+            h.postDelayed({ iptal(ctx); if (bekliyor(ctx)) engellendi(ctx) }, 3500) }
+        Intent.ACTION_USER_PRESENT -> { h.removeCallbacksAndMessages(null); iptal(ctx); denendi = false }
+    } }
+    private fun test(ctx: Context) = p(ctx).getInt("kilitEngelTest", 0)
+    private fun hazir(ctx: Context): Boolean {
+        if (!etkin(ctx) || !ustteCizebilir(ctx)) return false
         // Telefon görüşmesinde ekran kulakta kapanır: araya girilmez.
         val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
-        if (am != null && am.mode != android.media.AudioManager.MODE_NORMAL) return
-        runCatching { ctx.startActivity(Intent(ctx, KilitEkrani::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_NO_USER_ACTION)) }
-            .onFailure { Log.w(ETIKET, "acilamadi", it) }
+        return am == null || am.mode == android.media.AudioManager.MODE_NORMAL
+    }
+    private fun bekliyor(ctx: Context): Boolean {
+        if (ekran?.onde == true) goruldu(ctx)
+        return !gorundu && hazir(ctx) && (ctx.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive &&
+            (ctx.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked
+    }
+    /** Kilit ekranımız ekran açıkken öne geldi. */
+    fun goruldu(ctx: Context) {
+        if (gorundu) return
+        gorundu = true; iptal(ctx)
+        val nm = ctx.getSystemService(NotificationManager::class.java); nm?.cancel(UYARI_NO)
+        p(ctx).edit().remove("kilitEngel").putLong("kilitSonAcilis", System.currentTimeMillis()).apply()
+    }
+    private fun niyet(ctx: Context) = Intent(ctx, KilitEkrani::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_NO_USER_ACTION)
+    private fun baslat(ctx: Context) { runCatching { ctx.startActivity(niyet(ctx)) }.onFailure { Log.w(ETIKET, "acilamadi", it) } }
+    private fun kanal(ctx: Context): NotificationManager? {
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        nm?.createNotificationChannel(NotificationChannel(KANAL, "Kilit ekranında parallax", NotificationManager.IMPORTANCE_HIGH).apply { setSound(null, null); enableVibration(false); setShowBadge(false) })
+        return nm
+    }
+    private fun bildirimleAc(ctx: Context) { runCatching {
+        val pi = PendingIntent.getActivity(ctx, AC_NO, niyet(ctx), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        kanal(ctx)?.notify(AC_NO, Notification.Builder(ctx, KANAL).setSmallIcon(android.R.drawable.ic_lock_idle_lock).setContentTitle("Hareketli kilit ekranı")
+            .setCategory(Notification.CATEGORY_ALARM).setVisibility(Notification.VISIBILITY_PUBLIC).setContentIntent(pi).setFullScreenIntent(pi, true).setAutoCancel(true).build())
+    }.onFailure { Log.w(ETIKET, "bildirimle acilamadi", it) } }
+    private fun iptal(ctx: Context) { ctx.getSystemService(NotificationManager::class.java)?.cancel(AC_NO) }
+    private fun engellendi(ctx: Context) {
+        val pr = p(ctx); val simdi = System.currentTimeMillis(); val tur = if (ekran == null) "arka" else "kilit"
+        Log.w(ETIKET, "engellendi: $tur")
+        val bildir = simdi - pr.getLong("kilitUyari", 0L) > 12 * 3600_000L
+        pr.edit().putString("kilitEngel", tur).apply { if (bildir) putLong("kilitUyari", simdi) }.apply()
+        if (bildir) runCatching {
+            val pi = PendingIntent.getActivity(ctx, UYARI_NO, Intent(ctx, MainActivity::class.java).setAction(Intent.ACTION_MAIN).putExtra("kilitDurum", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            val m = "Telefon, hareketli kilit ekranının açılmasını engelledi. Eksik izni açmak için dokunun."
+            kanal(ctx)?.notify(UYARI_NO, Notification.Builder(ctx, KANAL).setSmallIcon(android.R.drawable.ic_lock_idle_lock).setContentTitle("Kilit ekranında parallax çalışmadı")
+                .setContentText(m).setStyle(Notification.BigTextStyle().bigText(m)).setContentIntent(pi).setAutoCancel(true).build())
+        }
     }
 
     // ---------- Kurulum ----------
-    private var bekleyen = 0
-    /** Eksik izinleri sırayla ister; hepsi tamamsa açık olduğunu söyler. */
-    fun kur(a: Activity) {
-        if (!etkin(a)) ayarla(a, true)
-        when {
-            !ustteCizebilir(a) -> pencere(a, "1. adım: üstte gösterme izni", "Açılan ekranda bu uygulamayı bulup \"Diğer uygulamaların üzerinde göster\" iznini açın, sonra geri dönün.", "İzni aç") {
-                bekleyen = 1
-                runCatching { a.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${a.packageName}"))) }.onFailure { uygulamaAyari(a) } }
-            Degistirici.xiaomi && xiaomiIzin(a) != true && !(xiaomiIzin(a) == null && p(a).getBoolean("xiaomiIzinGosterildi", false)) ->
-                pencere(a, "2. adım: Xiaomi izinleri", "Açılan ekranda şu iki izni açın, sonra geri dönün:\n\n• Kilit ekranında göster\n• Arka planda çalışırken yeni pencere aç", "İzinleri aç") {
-                    bekleyen = 2; p(a).edit().putBoolean("xiaomiIzinGosterildi", true).apply()
-                    runCatching { a.startActivity(Intent("miui.intent.action.APP_PERM_EDITOR").setClassName("com.miui.securitycenter", "com.miui.permcenter.permissions.PermissionsEditorActivity").putExtra("extra_pkgname", a.packageName)) }
-                        .onFailure { uygulamaAyari(a) } }
-            else -> { bekleyen = 0
-                AlertDialog.Builder(a).setTitle("Kilit ekranında parallax açık").setMessage("Ekranı kapatıp açın: fotoğraf telefonu eğdikçe kayar.\n\n• Yukarı kaydırın: telefonun kendi kilidi (parmak izi, yüz ya da şifre) açılır.\n• Aşağı kaydırın: bildirimlerin olduğu normal kilit ekranı görünür.")
-                    .setPositiveButton("Tamam", null).show() }
+    private var bekleyen = 0; private var soruldu = false; private val atla = HashSet<Int>()
+    private fun isaret(v: Boolean?) = when (v) { true -> "✓"; false -> "✗"; else -> "•" }
+    private fun pilSerbest(ctx: Context) = (ctx.getSystemService(Context.POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(ctx.packageName)
+    /** Sıradaki eksik adım: 1 üstte gösterme, 2 Xiaomi izinleri, 3 otomatik başlatma, 4 pil; 0 hepsi tamam. */
+    private fun eksik(ctx: Context): Int = when {
+        !ustteCizebilir(ctx) -> 1
+        Degistirici.xiaomi && 2 !in atla && (xiaomiIzin(ctx) == false || engel(ctx) != null || xiaomiIzin(ctx) == null && !p(ctx).getBoolean("xiaomiIzinGosterildi", false)) -> 2
+        Degistirici.xiaomi && 3 !in atla && op(ctx, 10008) == false -> 3
+        Degistirici.xiaomi && 4 !in atla && !pilSerbest(ctx) -> 4
+        else -> 0
+    }
+    /** Eksik izinleri sırayla ister; hepsi tamamsa nasıl deneneceğini söyler. */
+    fun kur(a: Activity) { atla.clear(); if (!etkin(a)) ayarla(a, true); adim(a) }
+    private fun adim(a: Activity) { val n = eksik(a); when (n) {
+        1 -> pencere(a, "Kilitte parallax: üstte gösterme izni", "Bu izin olmadan kilit ekranında parallax çalışmaz.\n\nAçılan ekranda bu uygulamayı bulup \"Diğer uygulamaların üzerinde göster\" iznini açın, sonra geri dönün.", n) {
+            a.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${a.packageName}"))) }
+        2 -> pencere(a, "Kilitte parallax: Xiaomi izinleri", (if (engel(a) != null) "Son denemede telefon hareketli kilit ekranını açtırmadı.\n\n" else "") +
+            "Açılan ekranda şu iki iznin de \"İzin ver\" olması gerekir:\n\n${isaret(op(a, 10020))} Kilit ekranında göster\n${isaret(op(a, 10021))} Arka planda çalışırken yeni pencere aç\n\n(✓ açık, ✗ kapalı, • okunamadı)\nSonra geri dönün.", n) {
+            p(a).edit().putBoolean("xiaomiIzinGosterildi", true).apply()
+            a.startActivity(Intent("miui.intent.action.APP_PERM_EDITOR").setClassName("com.miui.securitycenter", "com.miui.permcenter.permissions.PermissionsEditorActivity").putExtra("extra_pkgname", a.packageName)) }
+        3 -> pencere(a, "Kilitte parallax: otomatik başlatma", "Kapalıyken Xiaomi uygulamayı arka planda durdurur ve kilit ekranı sabit kalır.\n\nAçılan listede bu uygulamanın anahtarını açın, sonra geri dönün.", n) {
+            a.startActivity(Intent().setClassName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity")) }
+        4 -> pencere(a, "Kilitte parallax: pil kısıtlaması", "Pil kısıtlaması varken telefon uygulamayı arka planda durdurabilir. Açılan pencerede izin verin.", n) {
+            a.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${a.packageName}"))) }
+        else -> { bekleyen = 0; SaatServisi.guncelle(a)
+            AlertDialog.Builder(a).setTitle("Kilit ekranında parallax açık").setMessage("Ekranı kapatıp açın: fotoğraf telefonu eğdikçe kayar.\n\n• Yukarı kaydırın: telefonun kendi kilidi (parmak izi, yüz ya da şifre) açılır.\n• Aşağı kaydırın: bildirimlerin olduğu normal kilit ekranı görünür.\n\nTelefon yine de engellerse uygulama bunu bildirimle söyler.")
+                .setPositiveButton("Tamam", null).show() }
+    } }
+    /** Uygulama açılınca: kilitte parallax açık ama çalışamıyorsa eksik adım, Xiaomi'de hiç kurulmadıysa bir kez öneri gösterilir. */
+    fun sor(a: Activity) {
+        val elle = a.intent.getBooleanExtra("kilitDurum", false)
+        if (elle) { a.intent.removeExtra("kilitDurum"); soruldu = true; kur(a); return }
+        if (soruldu || bekleyen != 0 || a.intent.action != Intent.ACTION_MAIN || devirde(a)) return
+        soruldu = true
+        val st = Store(a)
+        if (acik(a)) { atla.clear(); if (eksik(a) in 1..2) adim(a) }
+        else if (Degistirici.xiaomi && st.parallaxAcik && st.hedef != Store.HEDEF_ANA && !p(a).contains("kilitOrtu") && !p(a).getBoolean("kilitSoruldu", false)) {
+            p(a).edit().putBoolean("kilitSoruldu", true).apply()
+            AlertDialog.Builder(a).setTitle("Kilit ekranında parallax kapalı").setMessage("Parallax şu an yalnız önizlemede ve ana ekranda çalışır. Xiaomi kilit ekranı hareketli duvar kâğıdını göstermediği için kilitte ayrıca açılması gerekir.\n\nŞimdi açılsın mı?")
+                .setPositiveButton("Aç") { _, _ -> kur(a) }.setNegativeButton("Sonra", null).show()
         }
     }
     private fun uygulamaAyari(a: Activity) = runCatching { a.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${a.packageName}"))) }
-    private fun pencere(a: Activity, b: String, m: String, d: String, f: () -> Unit) {
-        AlertDialog.Builder(a).setTitle(b).setMessage(m).setPositiveButton(d) { _, _ -> f() }.setNegativeButton("Sonra", null).show() }
+    private fun pencere(a: Activity, b: String, m: String, n: Int, f: () -> Unit) {
+        AlertDialog.Builder(a).setTitle(b).setMessage(m).setPositiveButton("Aç") { _, _ -> bekleyen = n; runCatching(f).onFailure { uygulamaAyari(a) } }
+            .setNegativeButton("Sonra") { _, _ -> if (n > 2) { atla += n; adim(a) } }.show() }
     /** İzin ekranından dönünce sıradaki adım gösterilir. */
     fun donus(a: Activity) { val b = bekleyen; if (b == 0) return; bekleyen = 0
-        if (b == 1 && !ustteCizebilir(a)) return
-        if (b == 2 && xiaomiIzin(a) == false) return
-        kur(a) }
+        if (b == 1 && !ustteCizebilir(a) || b == 2 && xiaomiIzin(a) == false) return
+        if (b == 2) p(a).edit().remove("kilitEngel").remove("kilitUyari").apply()
+        atla += b; adim(a) }
 }
 
 /** Kilidin üstünde açılan hareketli ekran. */
 class KilitEkrani : Activity() {
     private lateinit var v: KilitGorunum
     private var aciliyor = false
+    /** Ekranımız şu an önde mi (ekran kapalıyken de önde kalabilir). */
+    @Volatile var onde = false; private set
     private val km get() = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
     private val alici = object : BroadcastReceiver() {
         override fun onReceive(c: Context?, i: Intent?) { when (i?.action) {
@@ -126,7 +218,7 @@ class KilitEkrani : Activity() {
         } }
     }
     override fun onCreate(b: Bundle?) {
-        super.onCreate(b)
+        super.onCreate(b); KilitParallax.ekran = this
         if (Build.VERSION.SDK_INT >= 27) setShowWhenLocked(true) else @Suppress("DEPRECATION") window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED)
         @Suppress("DEPRECATION") window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
         @Suppress("DEPRECATION") run { window.statusBarColor = Color.TRANSPARENT; window.navigationBarColor = Color.TRANSPARENT }
@@ -141,9 +233,10 @@ class KilitEkrani : Activity() {
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         // Ekran açık ve telefon kilitli değilse (kilit açıldı ya da hiç kilitlenmedi) bu ekrana gerek yok.
         if (pm.isInteractive && !km.isKeyguardLocked) { finish(); return }
+        onde = true; if (pm.isInteractive) KilitParallax.goruldu(this)
         v.sifirla(); v.basla() }
-    override fun onPause() { v.dur(); super.onPause() }
-    override fun onDestroy() { runCatching { unregisterReceiver(alici) }; if (::v.isInitialized) v.kapat(); super.onDestroy() }
+    override fun onPause() { onde = false; v.dur(); super.onPause() }
+    override fun onDestroy() { if (KilitParallax.ekran === this) KilitParallax.ekran = null; runCatching { unregisterReceiver(alici) }; if (::v.isInitialized) v.kapat(); super.onDestroy() }
     override fun finish() { super.finish(); @Suppress("DEPRECATION") overridePendingTransition(0, android.R.anim.fade_out) }
     /** Telefonun kendi kilidi istenir; başarılı olunca ekran kapanır. */
     private fun ac() {
