@@ -37,6 +37,12 @@ yukari; not "  yukari: $(kilitli)"; gor k31_pin_ekrani
 adb shell input text 1234; adb shell input keyevent 66; sleep 4; not "  pin sonrasi: $(ust) $(kilitli)"; gor k32_pin_acildi
 kapat; ac; yukari; adb shell input keyevent 4; sleep 3; not "sifreden vazgecince: $(ust) $(kilitli)"; gor k33_vazgec
 yukari; adb shell input text 1234; adb shell input keyevent 66; sleep 4; not "  tekrar acildi: $(ust) $(kilitli)"
+# 4b) Şifreli telefonda önce telefonun kendi kilidi (yüz tanıma) görünür, sonra hareketli ekran; hızlı kaydıran şifre ekranını kaybetmemeli
+kapat 6; adb shell "input keyevent KEYCODE_WAKEUP; sleep 0.7; screencap -p /sdcard/a.png; dumpsys activity activities | grep -m1 topResumedActivity; sleep 3; screencap -p /sdcard/b.png; dumpsys activity activities | grep -m1 topResumedActivity" | sed 's/^/yuz once 0,7 sn ve 3,7 sn: /' | tee -a $R; adb pull /sdcard/a.png k34_once_telefon.png; adb pull /sdcard/b.png k35_sonra_hareketli.png
+kapat 4; adb shell "input keyevent KEYCODE_WAKEUP; sleep 0.4; input swipe 540 1900 540 500 150; sleep 0.5; screencap -p /sdcard/a.png; sleep 3; screencap -p /sdcard/b.png"; adb pull /sdcard/a.png k36_hizli_kaydirma.png; adb pull /sdcard/b.png k37_hizli_sonra.png; adb shell input text 1234; adb shell input keyevent 66; sleep 4; not "hizli kaydirip sifre: $(ust) $(kilitli)"
+baslat $P --ez kilitOrtu true --ez kilitYuz false; kapat 6; ac 2; not "yuz once kapali: $(ust)"; gor k38_hemen; yukari; adb shell input text 1234; adb shell input keyevent 66; sleep 4
+baslat $P --ez kilitOrtu true --ez kilitYuz true
+for g in 7 24 51; do adb shell am start -n $P/$S.MainActivity -f 0x10008000 --ei secGorsel $g >/dev/null; sleep 8; kapat 4; ac 4; adb shell dumpsys gfxinfo $P reset >/dev/null; egik k39_gorsel${g}; not "gorsel $g: $(adb shell dumpsys gfxinfo $P | grep -E 'Total frames|Janky frames:|95th' | tr -d '\r' | tr '\n' ' ')"; yukari; adb shell input text 1234; adb shell input keyevent 66; sleep 4; done
 # 5) Art arda 5 kez aç/kapa, ertesi gün tarihi
 for i in 1 2 3 4 5; do kapat 2; ac 2; echo "hizli $i: $(ust)" >> $R; done
 kapat; T=$(date -d '+2 day 09:07' +%m%d%H%M%Y.00); adb shell date $T; sleep 5; adb shell am broadcast -a android.intent.action.TIME_SET >/dev/null; sleep 5; ac 6; not "ertesi gun: $(adb shell date | tr -d '\r') $(ust)"; gor k40_ertesi_gun
@@ -47,5 +53,5 @@ if [ -n "$DAPK" ] && adb install -r $DAPK; then adb shell pm grant $D android.pe
   baslat $P --ez kilitOrtu true; kapat 8; ac; not "son acilan $P: $(ust)"; gor k51_bizim; yukari; not "  yukari: $(ust)"; fi
 # 7) Kapatınca
 baslat $P --ez kilitOrtu false; kapat; ac; not "kapali: $(ust) $(kilitli)"; gor k60_kapali; yukari
-adb logcat -d > kilit_logcat.txt; not "FATAL: $(grep -c 'FATAL EXCEPTION' kilit_logcat.txt)"; grep -A6 "FATAL EXCEPTION" kilit_logcat.txt | grep -E "Process:" | sort | uniq -c | tee -a $R
+adb logcat -d > kilit_logcat.txt; grep -E 'kare hazir|cizilemedi' kilit_logcat.txt | sed 's/.*KilitParallax: //' | sort | uniq -c | sort -rn | head -40 >> $R; not "FATAL: $(grep -c 'FATAL EXCEPTION' kilit_logcat.txt)"; grep -A6 "FATAL EXCEPTION" kilit_logcat.txt | grep -E "Process:" | sort | uniq -c | tee -a $R
 grep -E "ANR in (com.bizozdenkiz)" kilit_logcat.txt | tee -a $R; true
