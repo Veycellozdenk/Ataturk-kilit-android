@@ -1169,7 +1169,13 @@ class SaatServisi : Service() {
         // Son değişim zamanı kalıcı (ayarlarda): telefon servisi kapatıp yeniden başlatsa da saat başı değişim kaçmaz.
         // Dakika başı yalnız kilit ekranı açıkken tazelenir; ekran açılınca/kapanınca, gün ya da saat değişince her zaman.
         val kilit = a != Intent.ACTION_TIME_TICK || (kilitli && acik)
-        runCatching { is_.execute { runCatching { Degistirici.tazele(ctx, kilit) }.onFailure { Log.w("AtaturkKilit", "tazeleme", it) } } }
+        // Hareketli kilit öndeyken (ya da birazdan açılacakken) altındaki sabit resim yazılmaz: ekranı takıltır.
+        val bas = kilit && !KilitParallax.oncelikli(a)
+        runCatching { is_.execute { runCatching {
+            val st = Store(ctx); val g = st.gIndex; val s = st.sIndex
+            Degistirici.tazele(ctx, bas)
+            if (KilitParallax.etkin(ctx) && (st.gIndex != g || st.sIndex != s)) KilitKare.hazirla(ctx)
+        }.onFailure { Log.w("AtaturkKilit", "tazeleme", it) } } }
         if (a == Intent.ACTION_TIME_CHANGED || a == Intent.ACTION_TIMEZONE_CHANGED) runCatching { Degistirici.alarmKur(ctx) }
     }
     override fun onCreate() {
@@ -1263,9 +1269,9 @@ object Derinlik {
     class On(private val d: FloatArray) {
         private val v = FloatArray(d.size * 2)
         /** [b]'yi (x,y,w,h) kutusuna çizer: arka plan (dx,dy) kadar, kişi bunun ON_KAYMA katı kadar kayar. */
-        fun ciz(c: Canvas, b: Bitmap, x: Float, y: Float, w: Float, h: Float, dx: Float, dy: Float, p: Paint) {
+        fun ciz(c: Canvas, b: Bitmap, x: Float, y: Float, w: Float, h: Float, dx: Float, dy: Float, p: Paint, guc: Float = 1f) {
             var i = 0
-            for (r in 0..AY) for (s in 0..AX) { val o = 1f - (1f - ON_KAYMA) * d[i]; v[i * 2] = x + w * s / AX + dx * o; v[i * 2 + 1] = y + h * r / AY + dy * o; i++ }
+            for (r in 0..AY) for (s in 0..AX) { val o = 1f - (1f - ON_KAYMA) * guc * d[i]; v[i * 2] = x + w * s / AX + dx * o; v[i * 2 + 1] = y + h * r / AY + dy * o; i++ }
             c.drawBitmapMesh(b, AX, AY, v, 0, null, 0, p)
         }
     }
@@ -1329,6 +1335,8 @@ object Derinlik {
         return a
     }
 }
+
+fun derinlikVar(st: Store, g: Gorsel?) = g != null && st.parallaxAcik && st.derinlik
 
 /** Önizleme resmi: derinlik ağı varsa kişi arka plandan az kayar. */
 class DerinIv(ctx: Context) : ImageView(ctx) {
@@ -1635,6 +1643,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(b)
         st = Store(this)
         if (Degistirici.xiaomi && Degistirici.kilitParallax(this)) getSharedPreferences("kilit", MODE_PRIVATE).edit().putBoolean("kilitParallax", false).putBoolean("kilitOrtu", true).commit()
+        if (intent.hasExtra("kilitYuz")) KilitParallax.yuzOnce(this, intent.getBooleanExtra("kilitYuz", true)) // test
         if (intent.hasExtra("kilitOrtu")) KilitParallax.ayarla(this, intent.getBooleanExtra("kilitOrtu", false)) // test
         if (intent.hasExtra("kilitEngelTest")) getSharedPreferences("kilit", MODE_PRIVATE).edit().putInt("kilitEngelTest", intent.getIntExtra("kilitEngelTest", 0)).commit() // test
         if (intent.hasExtra("uiTema")) st.uiTema = intent.getIntExtra("uiTema", 0)
@@ -2119,6 +2128,7 @@ class MainActivity : AppCompatActivity() {
             if (v) { if (!st.parallaxAcik) st.parallaxAcik = true; KilitParallax.kur(this) } else KilitParallax.ayarla(this, false)
             kaydir.post { yenile() } })
         if (KilitParallax.acik(this)) satir(gp, "🩺", "Kilit parallax durumu", deger(KilitParallax.durum(this))) { KilitParallax.kur(this); kaydir.post { yenile() } }
+        if (KilitParallax.acik(this)) satir(gp, "🙂", "Önce yüz tanıma (hareketli kilit 1 sn sonra gelir)", anahtar(KilitParallax.yuzOnce(this)) { KilitParallax.yuzOnce(this, it) })
         satir(gp, "🌀", "Parallax hareketi (eğince kayma)", anahtar(st.parallaxAcik) { st.parallaxAcik = it; if (it && Degistirici.xiaomi && !KilitParallax.etkin(this)) KilitParallax.kur(this); sm?.unregisterListener(dinleyici); onizleme?.apply { translationX = 0f; translationY = 0f }; onizlemeUst?.apply { translationX = 0f; translationY = 0f }; yeniden() })
         satir(gp, "🧍", "3B derinlik (kişi önde, arka plan ayrı kayar)", anahtar(st.derinlik) { st.derinlik = it; yeniden() })
         satir(gp, "📐", "Hareket miktarı", deger(listOf("Az", "Orta", "Çok")[st.parallaxGuc.coerceIn(1, 3) - 1]), true) {

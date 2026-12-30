@@ -74,7 +74,7 @@ object KilitParallax {
         else -> "Çalışıyor"
     }
     /** Bu kayıtların değişmesi resmi yeniden çizdirmez. */
-    val KAYIT = setOf("kilitEngel", "kilitSonAcilis", "kilitUyari", "kilitSoruldu", "kilitEngelTest", "xiaomiIzinGosterildi")
+    val KAYIT = setOf("kilitEngel", "kilitSonAcilis", "kilitUyari", "kilitSoruldu", "kilitEngelTest", "xiaomiIzinGosterildi", "kilitYuz")
 
     fun ayarla(ctx: Context, v: Boolean) {
         p(ctx).edit().putBoolean("kilitOrtu", v).putBoolean("kilitOrtuDevir", false).commit()
@@ -94,16 +94,36 @@ object KilitParallax {
     private var gorundu = false; private var denendi = false
     private const val KANAL = "kilitparallax"; private const val AC_NO = 71; private const val UYARI_NO = 72
 
+    private fun km(ctx: Context) = ctx.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+    /** Önce yüz tanıma: ekranımız telefonun kilidini örterken yüz tanıma başlamaz. Şifreli telefonda bu yüzden önce telefonun kendi kilidi
+     *  görünür (yüz tanınırsa telefon hemen açılır), hareketli ekran [YUZ_MS] sonra gelir. Kapatılırsa hareketli ekran hemen açılır. */
+    fun yuzOnce(ctx: Context) = p(ctx).getBoolean("kilitYuz", true)
+    fun yuzOnce(ctx: Context, v: Boolean) { p(ctx).edit().putBoolean("kilitYuz", v).apply() }
+    private const val YUZ_MS = 1200L
     /** Saat servisinden gelen ekran olayları. */
     fun olay(ctx: Context, a: String?) { when (a) {
-        Intent.ACTION_SCREEN_OFF -> { h.removeCallbacksAndMessages(null); gorundu = false; denendi = hazir(ctx); if (denendi && test(ctx) == 0) baslat(ctx) }
+        Intent.ACTION_SCREEN_OFF -> { h.removeCallbacksAndMessages(null); gorundu = false; denendi = hazir(ctx)
+            if (denendi) { KilitKare.hazirla(ctx)
+                if (yuzOnce(ctx) && km(ctx).isDeviceSecure) ekran?.finish() else if (test(ctx) == 0) baslat(ctx) } }
         Intent.ACTION_SCREEN_ON -> if (denendi) { h.removeCallbacksAndMessages(null)
             // Telefon ekran kapalıyken açtırmadıysa önce yeniden, olmazsa tam ekran bildirimiyle denenir; o da olmazsa nedeni kullanıcıya söylenir.
-            h.postDelayed({ if (bekliyor(ctx) && test(ctx) == 0) baslat(ctx) }, 350)
-            h.postDelayed({ if (bekliyor(ctx) && test(ctx) < 2) bildirimleAc(ctx) }, 900)
-            h.postDelayed({ iptal(ctx); if (bekliyor(ctx)) engellendi(ctx) }, 3500) }
+            val ek = if (yuzOnce(ctx) && km(ctx).isDeviceSecure) YUZ_MS else 350L
+            if (ek == YUZ_MS) KilitKare.hazirla(ctx)
+            h.postDelayed({ kareyiBekle(ctx, 0) }, ek)
+            h.postDelayed({ if (bekliyor(ctx) && test(ctx) < 2) bildirimleAc(ctx) }, ek + 1400)
+            h.postDelayed({ iptal(ctx); if (bekliyor(ctx)) { engellendi(ctx); sabitiYenile(ctx) } }, ek + 3800) }
         Intent.ACTION_USER_PRESENT -> { h.removeCallbacksAndMessages(null); iptal(ctx); denendi = false }
     } }
+    /** Resim hazır olmadan ekran açılmaz (en çok 1 sn beklenir): boş ya da eski kare görünmez. */
+    private fun kareyiBekle(ctx: Context, n: Int) {
+        if (!bekliyor(ctx) || test(ctx) != 0) return
+        if (KilitKare.guncel() || n >= 10) baslat(ctx) else h.postDelayed({ kareyiBekle(ctx, n + 1) }, 100)
+    }
+    /** Hareketli ekran önde ya da birazdan açılacak: bu sırada duvar kâğıdı yazmak ekranı takıltır ve gerekmez. */
+    fun oncelikli(a: String?) = ekran?.onde == true && a != Intent.ACTION_SCREEN_OFF || a == Intent.ACTION_SCREEN_ON && denendi
+    /** Telefonun kendi kilidi görünecekse altındaki sabit resmin vakti yenilenir. */
+    fun sabitiYenile(ctx: Context) { val c = ctx.applicationContext
+        if (Degistirici.kilitResimli(c) && Store(c).hedef != Store.HEDEF_ANA) Thread { runCatching { Degistirici.kilideBas(c) } }.start() }
     private fun test(ctx: Context) = p(ctx).getInt("kilitEngelTest", 0)
     private fun hazir(ctx: Context): Boolean {
         if (!etkin(ctx) || !ustteCizebilir(ctx)) return false
@@ -175,7 +195,7 @@ object KilitParallax {
         4 -> pencere(a, "Kilitte parallax: pil kısıtlaması", "Pil kısıtlaması varken telefon uygulamayı arka planda durdurabilir. Açılan pencerede izin verin.", n) {
             a.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${a.packageName}"))) }
         else -> { bekleyen = 0; SaatServisi.guncelle(a)
-            AlertDialog.Builder(a).setTitle("Kilit ekranında parallax açık").setMessage("Ekranı kapatıp açın: fotoğraf telefonu eğdikçe kayar.\n\n• Yukarı kaydırın: telefonun kendi kilidi (parmak izi, yüz ya da şifre) açılır.\n• Aşağı kaydırın: bildirimlerin olduğu normal kilit ekranı görünür.\n\nTelefon yine de engellerse uygulama bunu bildirimle söyler.")
+            AlertDialog.Builder(a).setTitle("Kilit ekranında parallax açık").setMessage("Ekranı kapatıp açın: fotoğraf telefonu eğdikçe kayar.\n\n• Telefon şifreliyse önce telefonun kendi kilidi görünür ve yüz tanıma çalışır; hareketli ekran yaklaşık bir saniye sonra gelir.\n• Yukarı kaydırın: telefonun kendi kilidi (parmak izi, yüz ya da şifre) açılır.\n• Aşağı kaydırın: bildirimlerin olduğu normal kilit ekranı görünür.\n\nTelefon yine de engellerse uygulama bunu bildirimle söyler.")
                 .setPositiveButton("Tamam", null).show() }
     } }
     /** Uygulama açılınca: kilitte parallax açık ama çalışamıyorsa eksik adım, Xiaomi'de hiç kurulmadıysa bir kez öneri gösterilir. */
@@ -213,7 +233,7 @@ class KilitEkrani : Activity() {
     private val alici = object : BroadcastReceiver() {
         override fun onReceive(c: Context?, i: Intent?) { when (i?.action) {
             Intent.ACTION_USER_PRESENT -> finish()
-            Intent.ACTION_SCREEN_ON -> if (!km.isKeyguardLocked) finish()
+            Intent.ACTION_SCREEN_ON -> if (!km.isKeyguardLocked) finish() else v.hazirla()
             Intent.ACTION_TIME_TICK -> v.hazirla()
         } }
     }
@@ -224,7 +244,8 @@ class KilitEkrani : Activity() {
         @Suppress("DEPRECATION") run { window.statusBarColor = Color.TRANSPARENT; window.navigationBarColor = Color.TRANSPARENT }
         if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced = false
         if (Build.VERSION.SDK_INT >= 28) window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
-        v = KilitGorunum(this, { ac() }, { finish() }); setContentView(v)
+        v = KilitGorunum(this, { ac() }, { KilitParallax.sabitiYenile(this); finish() }); if (b != null) v.girisYok() // tema rengi değişince Android ekranı yeniden kurar: geçiş tekrarlanmaz
+       ; setContentView(v)
         val f = IntentFilter().apply { addAction(Intent.ACTION_USER_PRESENT); addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_TIME_TICK) }
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(alici, f, Context.RECEIVER_NOT_EXPORTED) else registerReceiver(alici, f)
     }
@@ -252,23 +273,76 @@ class KilitEkrani : Activity() {
     }
 }
 
+/** Kilit ekranının hazır karesi. Ekran açılmadan, işlemci uyumadan hazırlanır; fotoğraf değişmedikçe yeniden kullanılır, dakikada yalnız vakit/söz katmanı yenilenir. */
+object KilitKare {
+    class Kare(val a: Bitmap, val u: Bitmap, val o: Derinlik.On?, val ts: Int, val iz: Long, val dk: Long, val taslak: Boolean)
+    private val is_ = Executors.newSingleThreadExecutor()
+    private val h = Handler(Looper.getMainLooper())
+    @Volatile private var zayif = java.lang.ref.SoftReference<Kare>(null)
+    @Volatile private var bekleyen = false
+    /** Açık olan ekran; yeni kare hazır olunca haber verilir. */
+    @Volatile var dinleyen: ((Kare) -> Unit)? = null
+    fun son(): Kare? = zayif.get()
+    private fun simdi() = System.currentTimeMillis() / 60_000L
+    fun guncel() = !bekleyen && son()?.let { !it.taslak && it.dk == simdi() } == true
+    private fun koy(k: Kare) { zayif = java.lang.ref.SoftReference(k); h.post { dinleyen?.invoke(k) } }
+    /** Resmin parmak izi: fotoğraf aynıysa eldeki büyük bitmap kalır (her dakika yeniden yüklenip takılmaz). */
+    private fun iz(b: Bitmap, ek: String): Long {
+        val k = Bitmap.createScaledBitmap(b, 36, 80, true); val p = IntArray(36 * 80); k.getPixels(p, 0, 36, 0, 0, 36, 80); if (k !== b) k.recycle()
+        var x = ek.hashCode().toLong(); p.forEach { x = x * 31 + it }; return x
+    }
+
+    fun hazirla(c: Context) {
+        val ctx = c.applicationContext
+        if (bekleyen) return
+        bekleyen = true
+        // Ekran kapanınca işlemci uyursa çizim yarıda kalır ve ekran açılınca donuk/boş kare görünürdü.
+        val kilit = runCatching { (ctx.getSystemService(Context.POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "huzur:kilitKare").apply { setReferenceCounted(false); acquire(12_000L) } }.getOrNull()
+        is_.execute {
+            bekleyen = false
+            try { val t = System.currentTimeMillis()
+                if (son() == null) runCatching { ciz(ctx, 3) }
+                try { ciz(ctx, 1) } catch (e: Throwable) { Log.w("KilitParallax", "tam boy cizilemedi", e); System.gc(); ciz(ctx, 2) }
+                Log.i("KilitParallax", "kare hazir: ${System.currentTimeMillis() - t} ms")
+            } catch (e: Throwable) { Log.w("KilitParallax", "cizilemedi", e) } finally { runCatching { kilit?.release() } }
+        }
+    }
+    /** [bol]: 1 tam boy; 3 = hiç kare yokken hemen görünen küçük taslak. */
+    private fun ciz(ctx: Context, bol: Int) {
+        val st = Store(ctx); val gl = st.gorseller(); val sl = st.sozler(); val g = gl.getOrNull(st.gIndex)
+        val (ew, eh) = ekranBoyu(ctx); val w = ew / bol; val h = eh / bol; val k = parallaxPay(st); val dk = simdi(); val ts = st.telSaat
+        val u = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        Cizici.ogeUst.set(Canvas(u))
+        val tam = try { Cizici.xiaomiKilit(ctx, w, h, g, sl.getOrNull(st.sIndex), st, false) } finally { Cizici.ogeUst.set(null) }
+        u.prepareToDraw()
+        val derin = derinlikVar(st, g); val x = iz(tam, "${g?.id}|$w|$k|$derin"); val e = son()
+        if (e != null && e.iz == x) { tam.recycle(); koy(Kare(e.a, u, e.o, ts, x, dk, bol == 3)); return }
+        val a = if (k > 1f) Bitmap.createScaledBitmap(tam, (w * k).toInt(), (h * k).toInt(), true) else tam
+        if (a !== tam) tam.recycle()
+        a.prepareToDraw()
+        // Kişi ayrımı ilk seferde uzun sürebilir: resim önce onsuz gösterilir, derinlik sonra yumuşakça gelir.
+        koy(Kare(a, u, null, ts, x, dk, bol == 3))
+        if (derin && bol != 3) Derinlik.ayir(a)?.let { koy(Kare(a, u, it, ts, x, dk, false)) }
+    }
+}
+
 /** Fotoğraf (arka), kişi (derinlik) ve takvim/söz katmanlarını eğime göre çizer; saat telefonunki gibi üstte durur. */
 class KilitGorunum(private val ctx: Activity, private val yukari: () -> Unit, private val asagi: () -> Unit) : View(ctx), SensorEventListener {
-    private val is_ = Executors.newSingleThreadExecutor()
-    private var arka: Bitmap? = null; private var ust: Bitmap? = null; private var on: Derinlik.On? = null
+    private var kare: KilitKare.Kare? = KilitKare.son()
     private val egim = Egim()
     private var sm: SensorManager? = null
-    private var telSaat = 0; private var kapali = false
+    private var kapali = false
     private var y0 = 0f; private var kay = 0f; private var hiz: VelocityTracker? = null
+    /** Giriş (sabit resimden hareketli resme) ve derinliğin gelişi: sıçrama yerine kısa geçiş. */
+    private var giris = 0L; private var derin = 0L
     private val fp = Paint(Paint.FILTER_BITMAP_FLAG)
     private val yp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
     private val tr = Locale("tr")
-    private class Kare(val a: Bitmap, val u: Bitmap, val o: Derinlik.On?, val ts: Int)
-    private companion object { var son = java.lang.ref.SoftReference<Kare>(null) }
+    private val hedef = android.graphics.RectF()
+    private val dinle: (KilitKare.Kare) -> Unit = { y -> if (!kapali) { if (y.o != null && kare?.o == null) derin = android.os.SystemClock.uptimeMillis(); kare = y; invalidate() } }
     init { setBackgroundColor(Color.BLACK); contentDescription = "Hareketli kilit ekranı"
-        // Yenisi hazırlanana kadar son kare görünür (ekran hemen geri açılırsa siyah kalmaz).
-        son.get()?.let { arka = it.a; ust = it.u; on = it.o; telSaat = it.ts }
-        hazirla() }
+        KilitKare.dinleyen = dinle
+        if (!KilitKare.guncel()) hazirla() }
 
     fun basla() {
         sm = ctx.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
@@ -276,45 +350,37 @@ class KilitGorunum(private val ctx: Activity, private val yukari: () -> Unit, pr
         postInvalidateOnAnimation()
     }
     fun dur() { sm?.unregisterListener(this); egim.durakla() }
-    fun kapat() { kapali = true; dur(); is_.shutdown() }
+    fun kapat() { kapali = true; dur(); if (KilitKare.dinleyen === dinle) KilitKare.dinleyen = null }
     fun sifirla() { kay = 0f; invalidate() }
     override fun onAccuracyChanged(s: Sensor?, a: Int) {}
     override fun onSensorChanged(e: SensorEvent) { egim.besle(e.values[0], e.values[1]); postInvalidateOnAnimation() }
+    /** Vakit ve söz katmanı dakikada bir yenilenir; fotoğraf yalnız değiştiyse. */
+    fun hazirla() { if (!kapali) KilitKare.hazirla(ctx) }
 
-    /** Kilit resmiyle aynı çizim, katmanlara ayrılmış; dakikada bir ve ekran her kapandığında yenilenir. */
-    fun hazirla() {
-        if (kapali) return
-        runCatching { is_.execute { runCatching {
-            val st = Store(ctx); val gl = st.gorseller(); val sl = st.sozler()
-            val (w, h) = ekranBoyu(ctx); val k = parallaxPay(st)
-            val u = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-            Cizici.ogeUst.set(Canvas(u))
-            val tam = try { Cizici.xiaomiKilit(ctx, w, h, gl.getOrNull(st.gIndex), sl.getOrNull(st.sIndex), st, false) } finally { Cizici.ogeUst.set(null) }
-            val a = if (k > 1f) Bitmap.createScaledBitmap(tam, (w * k).toInt(), (h * k).toInt(), true) else tam
-            val ts = st.telSaat
-            fun koy(o: Derinlik.On?) { son = java.lang.ref.SoftReference(Kare(a, u, o, ts)); post { if (!kapali) { arka = a; ust = u; on = o; telSaat = ts; invalidate() } } }
-            // Kişi ayrımı ilk seferde uzun sürebilir: ekran siyah kalmasın diye resim önce onsuz gösterilir.
-            val derin = st.parallaxAcik && st.derinlik
-            if (!derin || arka == null) koy(null)
-            if (derin) koy(Derinlik.ayir(a))
-        }.onFailure { Log.w("KilitParallax", "cizilemedi", it) } } }
-    }
-
+    fun girisYok() { giris = 1L }
+    private fun gecis(t: Long, ms: Float): Float { val x = ((android.os.SystemClock.uptimeMillis() - t) / ms).coerceIn(0f, 1f); return x * x * (3 - 2 * x) }
     override fun onDraw(c: Canvas) {
-        val a = arka ?: return; val u = ust ?: return
-        val devam = egim.adim()
+        val k = kare
+        // Resim henüz yoksa bile saat görünür.
+        if (k == null) { c.save(); c.translate(0f, kay * .35f); saat(c, width.toFloat(), height.toFloat(), Store(ctx).telSaat); c.restore(); return }
+        if (giris == 0L) giris = android.os.SystemClock.uptimeMillis()
+        val a = k.a; val u = k.u; val devam = egim.adim()
+        val g = gecis(giris, 600f); val d = if (derin == 0L) 1f else gecis(derin, 600f)
         val f = width / u.width.toFloat()
         c.save(); c.translate(0f, kay * .35f); c.scale(f, f)
-        val mx = (a.width - u.width) / 2f; val my = (a.height - u.height) / 2f
+        val aw = u.width + (a.width - u.width) * g; val ah = u.height + (a.height - u.height) * g
+        val mx = (aw - u.width) / 2f; val my = (ah - u.height) / 2f
         val dx = egim.x * mx; val dy = -egim.y * my
-        on?.ciz(c, a, -mx, -my, a.width.toFloat(), a.height.toFloat(), dx, dy, fp) ?: c.drawBitmap(a, -mx + dx, -my + dy, fp)
+        val o = k.o
+        if (o != null) o.ciz(c, a, -mx, -my, aw, ah, dx, dy, fp, d)
+        else { hedef.set(-mx + dx, -my + dy, -mx + dx + aw, -my + dy + ah); c.drawBitmap(a, null, hedef, fp) }
         c.drawBitmap(u, -dx * .25f, -dy * .25f, fp)
-        saat(c, u.width.toFloat(), u.height.toFloat())
+        saat(c, u.width.toFloat(), u.height.toFloat(), k.ts)
         c.restore()
-        if (devam) postInvalidateOnAnimation()
+        if (devam || g < 1f || d < 1f) postInvalidateOnAnimation()
     }
     /** Saat ve tarih, telefonun kilit ekranındakiyle aynı yerde (Ayarlar > Telefon saatinin yeri). */
-    private fun saat(c: Canvas, w: Float, h: Float) {
+    private fun saat(c: Canvas, w: Float, h: Float, telSaat: Int) {
         val k = Calendar.getInstance()
         val s = "%02d:%02d".format(k.get(Calendar.HOUR_OF_DAY), k.get(Calendar.MINUTE))
         yp.setShadowLayer(h * .004f, 0f, 0f, 0x66000000); yp.alpha = 255
